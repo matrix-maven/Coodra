@@ -122,6 +122,36 @@ describe('agent telemetry queries', () => {
     expect(d.mcpConnections).toMatchObject([{ status: 'failed', transportType: 'http', count: 1 }]);
   });
 
+  it('summarises approvals, prompts and latency with the same fields for both harnesses', async () => {
+    await row('a1', {
+      eventName: 'claude_code.tool_decision',
+      attributesJson: '{"decision":"accept","decision_source":"config"}',
+    });
+    await row('a2', {
+      eventName: 'codex.tool_decision',
+      attributesJson: '{"decision":"accept","decision_source":"config"}',
+    });
+    await row('a3', {
+      eventName: 'codex.tool_decision',
+      attributesJson: '{"decision":"denied","decision_source":"User"}',
+    });
+    await row('p1', { eventName: 'claude_code.user_prompt', attributesJson: '{"prompt_length":10}' });
+    await row('p2', { eventName: 'codex.user_prompt', attributesJson: '{"prompt_length":30}' });
+    await row('l1', { eventName: 'claude_code.tool_result', durationMs: 100 });
+    await row('l2', { eventName: 'codex.tool_result', durationMs: 300 });
+    await row('l3', { eventName: 'codex.turn_ttft', durationMs: 800 });
+    const d = await getTelemetrySession('p', SESSION, handle);
+    expect(d.approvals).toMatchObject([
+      { decision: 'accept', source: 'config', count: 2 },
+      { decision: 'denied', source: 'User', count: 1 },
+    ]);
+    expect(d.prompts).toEqual({ count: 2, avgLength: 20 });
+    expect(d.latency).toMatchObject([
+      { kind: 'tool_call', count: 2, avgMs: 200, maxMs: 300 },
+      { kind: 'time_to_first_token', count: 1, maxMs: 800 },
+    ]);
+  });
+
   it('marks hooks not comparable when a session has telemetry but only non-tool events, and lists unattached sessions', async () => {
     await row('n1', { eventName: 'claude_code.api_request', model: 'm' });
     await row('n2', {

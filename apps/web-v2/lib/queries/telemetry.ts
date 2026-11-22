@@ -119,6 +119,38 @@ export interface McpConnectionRow {
   readonly maxMs: number | null;
 }
 
+/** One approval outcome, identical across harnesses (`decision` / `decision_source`). */
+export interface ApprovalRow {
+  readonly decision: string;
+  readonly source: string;
+  readonly count: number;
+}
+
+/** Latency of one kind of operation, keyed by the harness-neutral kind. */
+export interface LatencyRow {
+  readonly kind: string;
+  readonly count: number;
+  readonly avgMs: number | null;
+  readonly maxMs: number | null;
+}
+
+export interface PromptStats {
+  readonly count: number;
+  readonly avgLength: number | null;
+}
+
+/**
+ * Event names grouped into harness-neutral latency kinds, so Claude Code and Codex are summarised
+ * by the same query. Each kind lists the events that feed it.
+ */
+export const LATENCY_KINDS: ReadonlyArray<{ readonly kind: string; readonly events: ReadonlyArray<string> }> = [
+  { kind: 'tool_call', events: ['claude_code.tool_result', 'codex.tool_result'] },
+  { kind: 'model_request', events: ['claude_code.api_request', 'codex.websocket_request'] },
+  { kind: 'time_to_first_token', events: ['codex.turn_ttft'] },
+  { kind: 'connection', events: ['codex.websocket_connect'] },
+  { kind: 'startup', events: ['codex.startup_phase'] },
+];
+
 export interface TelemetrySessionDetail {
   readonly localOnly: boolean;
   readonly found: boolean;
@@ -136,6 +168,9 @@ export interface TelemetrySessionDetail {
   readonly usageByModel: ReadonlyArray<ModelUsage>;
   readonly hookHealth: ReadonlyArray<HookHealthRow>;
   readonly mcpConnections: ReadonlyArray<McpConnectionRow>;
+  readonly approvals: ReadonlyArray<ApprovalRow>;
+  readonly latency: ReadonlyArray<LatencyRow>;
+  readonly prompts: PromptStats;
   readonly apiErrors: number;
   readonly reconciliation: ReconcileResult;
   readonly queue: QueueState;
@@ -446,6 +481,9 @@ export async function getTelemetrySession(
     usageByModel: [],
     hookHealth: [],
     mcpConnections: [],
+    approvals: [],
+    latency: [],
+    prompts: { count: 0, avgLength: null },
     apiErrors: 0,
     reconciliation: reconcileToolOperations({
       harness: 'claude_code',
@@ -540,6 +578,41 @@ export async function getTelemetrySession(
     maxMs: nOrNull(r.max_ms),
   }));
 
+  const approvals = (
+    handle.raw
+      .prepare(
+        `SELECT coalesce(json_extract(attributes_json, '$.decision'), 'unknown') AS decision,
+                coalesce(json_extract(attributes_json, '$.decision_source'), 'unknown') AS source, count(*) AS c
+           FROM native_telemetry_events
+          WHERE project_id = ? AND session_id = ?
+            AND event_name IN ('claude_code.tool_decision', 'codex.tool_decision')
+          GROUP BY 1, 2 ORDER BY c DESC`,
+      )
+      .all(projectId, sessionId) as Array<Record<string, unknown>>
+  ).map((r) => ({ decision: String(r.decision), source: String(r.source), count: n(r.c) }));
+
+  const latency: LatencyRow[] = [];
+  for (const { kind, events: names } of LATENCY_KINDS) {
+    const marks = names.map(() => '?').join(', ');
+    const r = handle.raw
+      .prepare(
+        `SELECT count(*) AS c, avg(duration_ms) AS avg_ms, max(duration_ms) AS max_ms
+           FROM native_telemetry_events
+          WHERE project_id = ? AND session_id = ? AND duration_ms IS NOT NULL AND event_name IN (${marks})`,
+      )
+      .get(projectId, sessionId, ...names) as Record<string, unknown>;
+    if (n(r.c) > 0) latency.push({ kind, count: n(r.c), avgMs: nOrNull(r.avg_ms), maxMs: nOrNull(r.max_ms) });
+  }
+
+  const promptRow = handle.raw
+    .prepare(
+      `SELECT count(*) AS c, avg(json_extract(attributes_json, '$.prompt_length')) AS avg_len
+         FROM native_telemetry_events
+        WHERE project_id = ? AND session_id = ? AND event_name IN ('claude_code.user_prompt', 'codex.user_prompt')`,
+    )
+    .get(projectId, sessionId) as Record<string, unknown>;
+  const prompts: PromptStats = { count: n(promptRow.c), avgLength: nOrNull(promptRow.avg_len) };
+
   const events = (
     handle.raw
       .prepare(
@@ -588,6 +661,9 @@ export async function getTelemetrySession(
     usageByModel,
     hookHealth,
     mcpConnections,
+    approvals,
+    latency,
+    prompts,
     apiErrors: n(head.api_errors),
     reconciliation: reconcileSession(handle, {
       projectId,

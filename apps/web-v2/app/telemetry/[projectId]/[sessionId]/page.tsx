@@ -85,6 +85,7 @@ export default async function TelemetrySessionPage({
             <Summary d={d} />
             <Verification d={d} />
             <UsageSection d={d} />
+            <ApprovalsLatency d={d} />
             <HookHealth d={d} />
             <McpSection d={d} />
             <Events d={d} />
@@ -300,6 +301,87 @@ function UsageSection({ d }: { d: TelemetrySessionDetail }) {
             ))}
           </tbody>
         </table>
+      </div>
+    </section>
+  );
+}
+
+const LATENCY_LABEL: Record<string, string> = {
+  tool_call: 'Tool calls',
+  model_request: 'Model requests',
+  time_to_first_token: 'Time to first token',
+  connection: 'Connection setup',
+  startup: 'Startup phases',
+};
+
+function ApprovalsLatency({ d }: { d: TelemetrySessionDetail }) {
+  if (d.approvals.length === 0 && d.latency.length === 0 && d.prompts.count === 0) return null;
+  return (
+    <section>
+      <div className="card__head">
+        <h2 className="card__title">
+          Approvals <em>and latency</em>
+        </h2>
+        <span className="card__role">
+          Same fields for Claude Code and Codex; a harness that does not report one shows nothing
+        </span>
+      </div>
+      <div className="card" style={{ padding: 0, marginBottom: 56 }}>
+        {d.prompts.count > 0 ? (
+          <p style={{ padding: '12px 16px', margin: 0 }}>
+            {fmtInt(d.prompts.count)} prompts
+            {d.prompts.avgLength === null
+              ? ''
+              : `, average length ${fmtInt(Math.round(d.prompts.avgLength))} characters`}
+            . Prompt text is never stored.
+          </p>
+        ) : null}
+        {d.approvals.length > 0 ? (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Approval decision</th>
+                <th>Decided by</th>
+                <th className="num">Count</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.approvals.map((a) => (
+                <tr key={`${a.decision}-${a.source}`}>
+                  <td>
+                    <code>{a.decision}</code>
+                  </td>
+                  <td>
+                    <code>{a.source}</code>
+                  </td>
+                  <td className="num">{fmtInt(a.count)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        {d.latency.length > 0 ? (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Operation</th>
+                <th className="num">Count</th>
+                <th className="num">Avg</th>
+                <th className="num">Max</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.latency.map((l) => (
+                <tr key={l.kind}>
+                  <td>{LATENCY_LABEL[l.kind] ?? l.kind}</td>
+                  <td className="num">{fmtInt(l.count)}</td>
+                  <td className="num">{fmtMs(l.avgMs)}</td>
+                  <td className="num">{fmtMs(l.maxMs)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
       </div>
     </section>
   );

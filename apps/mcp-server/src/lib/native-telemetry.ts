@@ -56,6 +56,9 @@ const EVENTS = new Set([
   // Coodra's own hooks and MCP server as the harness observed them (metadata only).
   'claude_code.hook_execution_complete',
   'claude_code.mcp_server_connection',
+  // Approval outcome and prompt size only; the prompt text itself is never read.
+  'claude_code.tool_decision',
+  'claude_code.user_prompt',
 ]);
 const IDENTIFIERS = [
   'session.id',
@@ -75,6 +78,7 @@ const IDENTIFIERS = [
   'transport_type',
   'server_scope',
   'plugin_id_hash',
+  'decision',
 ] as const;
 const NUMBERS = [
   'event.sequence',
@@ -100,6 +104,7 @@ const NUMBERS = [
   'system_message_chars',
   'initial_user_message_chars',
   'num_outputs_persisted',
+  'prompt_length',
 ] as const;
 const BOOLEANS = ['success', 'is_plugin', 'managed_only', 'safe_mode'] as const;
 
@@ -112,7 +117,18 @@ export type NativeHarness = 'claude_code' | 'codex';
  * account email and id, so everything here is an explicit allowlist and none of those are read.
  * Codex reports no cost.
  */
-const CODEX_EVENTS = new Set(['codex.conversation_starts', 'codex.tool_decision', 'codex.tool_result']);
+const CODEX_EVENTS = new Set([
+  'codex.conversation_starts',
+  'codex.tool_decision',
+  'codex.tool_result',
+  // Latency and connection health. `codex.api_request` is not collected: it carries no
+  // conversation id, so it cannot be tied to a session. `codex.user_prompt` keeps only its length.
+  'codex.user_prompt',
+  'codex.turn_ttft',
+  'codex.startup_phase',
+  'codex.websocket_connect',
+  'codex.websocket_request',
+]);
 const CODEX_IDENTIFIERS: ReadonlyArray<readonly [raw: string, safe: string]> = [
   ['conversation.id', 'session.id'],
   ['app.version', 'app.version'],
@@ -127,6 +143,8 @@ const CODEX_IDENTIFIERS: ReadonlyArray<readonly [raw: string, safe: string]> = [
   ['approval_policy', 'approval_policy'],
   ['sandbox_policy', 'sandbox_policy'],
   ['reasoning_effort', 'reasoning_effort'],
+  ['startup.phase', 'startup_phase'],
+  ['startup.status', 'startup_status'],
 ];
 const CODEX_NUMBERS: ReadonlyArray<readonly [raw: string, safe: string]> = [
   ['duration_ms', 'duration_ms'],
@@ -137,10 +155,13 @@ const CODEX_NUMBERS: ReadonlyArray<readonly [raw: string, safe: string]> = [
   ['cache_write_token_count', 'cache_creation_tokens'],
   ['reasoning_token_count', 'reasoning_tokens'],
   ['tool_token_count', 'tool_tokens'],
+  ['ttft_ms', 'ttft_ms'],
+  ['prompt_length', 'prompt_length'],
 ];
 const CODEX_BOOLEANS: ReadonlyArray<readonly [raw: string, safe: string]> = [
   ['success', 'success'],
   ['output_truncated', 'output_truncated'],
+  ['auth.connection_reused', 'connection_reused'],
 ];
 
 function boolean(value: unknown): boolean | undefined {
@@ -245,6 +266,9 @@ function safeAttributes(raw: Record<string, unknown>): Record<string, string | n
     const value = boolean(raw[key]);
     if (value !== undefined) safe[key] = value;
   }
+  // Same name Codex uses for who made an approval decision, so both harnesses query alike.
+  const source = identifier(raw.source);
+  if (source !== undefined) safe.decision_source = source;
   return safe;
 }
 

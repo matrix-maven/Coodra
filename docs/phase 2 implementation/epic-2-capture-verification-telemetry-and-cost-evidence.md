@@ -36,6 +36,7 @@ As reviewed on 22 November 2026, the local native telemetry slice is implemented
 | [COOD-116](https://matrixmaven.atlassian.net/browse/COOD-116) | Retest desktop hooks against current installed runtime/plugin; shutdown/resume and UI checks | Pending testing/diagnosis; installed-version cause unproven |
 | [COOD-117](https://matrixmaven.atlassian.net/browse/COOD-117) | Checkpoint capture/recovery diagnostics using Epic 1 evidence | Pending implementation/integration |
 | [COOD-118](https://matrixmaven.atlassian.net/browse/COOD-118) | Broader harness/version/surface matrix and attributable usage/cost evidence | Pending implementation/verification |
+| [COOD-124](https://matrixmaven.atlassian.net/browse/COOD-124) | Installer-managed default telemetry for Claude Code/Codex with safe project routing and opt-out | Pending implementation |
 
 Final pre-commit verification: 113 focused tests passed (22 shared reconciliation, 49 MCP telemetry/Run identity integration, 11 web telemetry-query and 31 CLI telemetry/help/program). Shared, CLI, MCP server and web typechecks passed. Existing database schema/migration work is in earlier commits; this commit adds no migration. Earlier broader test and Postgres results below are historical evidence, not rerun results for this review. No installed runtime redeployment is implied by committing source.
 
@@ -45,6 +46,7 @@ Final pre-commit verification: 113 focused tests passed (22 shared reconciliatio
 | --- | --- |
 | 1 (`279abd4`) | Receiver, allowlist, replay identity, retention. Stored in `run_events` with `phase = 'telemetry'`. No schema change |
 | 2 | **New table `native_telemetry_events`** (SQLite + Postgres schema, migrations `sqlite/0041`, `postgres/0043`), new outbox queue `native_telemetry`, dispatcher branch, `insertNativeTelemetryEvent`, project-delete wiring, tests. Receiver and retention moved to the new table. The ROI query filter added in rev 1 was reverted because `run_events` no longer holds telemetry |
+| 10 | **Remaining collectable events.** Claude Code `tool_decision` and `user_prompt` (length only); Codex `user_prompt` (length only), `turn_ttft`, `startup_phase`, `websocket_connect`, `websocket_request`. Allowlist-only change, no schema change |
 | 8 | **Codex capture verification.** Live paired CLI/hooks evidence, native-ID reconciliation for inner exec operations, explicit outer-wrapper exclusions, and startup attachment on MCP Run creation/reuse. No schema change |
 | 7 | **Codex, CLI, Run panel, limits.** (a) Codex adapter on `POST /telemetry/codex/<slug>/v1/logs`, no schema change. (b) `coodra telemetry enable|disable|status|env`, persisted in `<COODRA_HOME>/.env`. (c) A telemetry panel on each Run page. (d) Local caps now default to 50,000 retained and 5,000 unattached rows (measured), configurable by env. (e) Live findings on exporter flush, retry and signal handling |
 | 6 | **Raw events view.** `/telemetry/events` (no schema change): a filterable, newest-first list of every accepted event with expandable rows, plus an optional live tail. Query `listTelemetryEvents` in `apps/web-v2/lib/queries/telemetry.ts` |
@@ -148,7 +150,7 @@ Verified by an integration test (backfill preserves id, source time, receipt tim
 
 ## Accepted events and allowlist
 
-Only five events are kept; every other record is counted as rejected.
+Seven Claude Code events are kept; every other record is counted as rejected.
 
 | Event | Meaning |
 | --- | --- |
@@ -157,15 +159,17 @@ Only five events are kept; every other record is counted as rejected.
 | `claude_code.api_error` | A failed model request; carries model, status, attempt, timing (no error text) |
 | `claude_code.hook_execution_complete` | One hook event finished, as seen by the harness: how many hooks ran, how many succeeded, blocked, errored non-blockingly or were cancelled, and total duration. No hook command, output or content |
 | `claude_code.mcp_server_connection` | An MCP server connected, failed or disconnected: status, transport, scope, duration |
+| `claude_code.tool_decision` | (rev 10) Whether a tool call was accepted or rejected, and the source of that decision (`decision`, `decision_source`, tool name, tool-use id). Replaces the earlier gap where approval outcome was visible only in Coodra's hook audit trail |
+| `claude_code.user_prompt` | (rev 10) Prompt size only (`prompt_length`); the prompt text is never read |
 
-Allowlisted identifiers (strings, max 256 chars, no control characters): `session.id`, `app.version`, `tool_use_id`, `request_id`, `client_request_id`, `prompt.id`, `agent_id`, `parent_agent_id`, `model`, `tool_name`, `hook_event`, `hook_name`, `hook_source`, `status`, `transport_type`, `server_scope`, `plugin_id_hash`.
+Allowlisted identifiers (strings, max 256 chars, no control characters): `session.id`, `app.version`, `tool_use_id`, `request_id`, `client_request_id`, `prompt.id`, `agent_id`, `parent_agent_id`, `model`, `tool_name`, `hook_event`, `hook_name`, `hook_source`, `status`, `transport_type`, `server_scope`, `plugin_id_hash`, `decision`; the decision source is stored as `decision_source`, the same name Codex uses.
 
-Allowlisted numbers (non-negative, finite; JSON numbers or numeric strings): `event.sequence`, `duration_ms`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `cost_usd`, `cost_usd_micros`, `attempt`, `status_code`, `tool_input_size_bytes`, `tool_result_size_bytes`, `num_hooks`, `num_success`, `num_blocking`, `num_non_blocking_error`, `num_cancelled`, `total_duration_ms`, `stdout_chars`, `additional_context_chars`, `system_message_chars`, `initial_user_message_chars`, `num_outputs_persisted`. Booleans (also accepted as `'true'`/`'false'` strings): `success`, `is_plugin`, `managed_only`, `safe_mode`. The hook and MCP fields beyond the typed columns are kept only in `attributes_json`; `duration_ms` is filled from `duration_ms` or, for hooks, `total_duration_ms`.
+Allowlisted numbers (non-negative, finite; JSON numbers or numeric strings): `event.sequence`, `duration_ms`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `cost_usd`, `cost_usd_micros`, `attempt`, `status_code`, `tool_input_size_bytes`, `tool_result_size_bytes`, `num_hooks`, `num_success`, `num_blocking`, `num_non_blocking_error`, `num_cancelled`, `total_duration_ms`, `stdout_chars`, `additional_context_chars`, `system_message_chars`, `initial_user_message_chars`, `num_outputs_persisted`, `prompt_length`. Booleans (also accepted as `'true'`/`'false'` strings): `success`, `is_plugin`, `managed_only`, `safe_mode`. The hook and MCP fields beyond the typed columns are kept only in `attributes_json`; `duration_ms` is filled from `duration_ms` or, for hooks, `total_duration_ms`.
 
 Everything else is dropped before the queue: the OTLP body, prompts and `prompt_text`, tool inputs and results, free-text `error`, `user.email`, `user.id`, account and organization IDs. Missing fields stay null.
 
 ### Events that are rejected
-Seen in a real startup export and still rejected: `hook_registered`, `plugin_loaded`, `hook_execution_start` (its completion event carries the same counts plus duration), `managed_settings_resolved`, `user_prompt`. A record is also rejected when its session ID is missing, or its source time is older than seven days or more than five minutes in the future. Rejections are reported through OTLP `partialSuccess`.
+Seen in a real startup export and still rejected: `hook_registered`, `plugin_loaded`, `hook_execution_start` (its completion event carries the same counts plus duration), `managed_settings_resolved`. (`user_prompt` was rejected until revision 10, which keeps its length only.) A record is also rejected when its session ID is missing, or its source time is older than seven days or more than five minutes in the future. Rejections are reported through OTLP `partialSuccess`.
 
 ## Receiver behaviour
 
@@ -213,7 +217,7 @@ Association by this join establishes record linkage, not authentication of the n
 
 ## Setup
 
-Telemetry is opt-in.
+Current shipped behavior: telemetry is opt-in. The user approved default enablement during installation as future work in COOD-124; it must preserve explicit opt-out and existing exporters, and prove safe multi-project attribution before rollout.
 
 ### Daemon
 The daemon process needs `COODRA_TELEMETRY_ENABLED=1`. For a repository dev instance on a free port (never start a second daemon over an existing listener):
@@ -276,8 +280,12 @@ exporter = { otlp-http = { endpoint = "http://127.0.0.1:<port>/telemetry/codex/<
 | `codex.sse_event` with `event.kind = response.completed` | `codex.response_completed` | model, input, output, cached (`cache_read_tokens`), cache write, reasoning and tool token counts |
 | `codex.tool_decision` | `codex.tool_decision` | tool name, call id, `decision` (for example `approved`), `decision_source` (for example `Config`) |
 | `codex.conversation_starts` | `codex.conversation_starts` | model, app version, approval policy, sandbox policy, reasoning effort |
+| `codex.user_prompt` (rev 10) | `codex.user_prompt` | `prompt_length` only; the event also carries `prompt`, which is never read |
+| `codex.turn_ttft` (rev 10) | `codex.turn_ttft` | `duration_ms`: time to first token for the turn |
+| `codex.startup_phase` (rev 10) | `codex.startup_phase` | `startup_phase`, `startup_status`, `duration_ms` |
+| `codex.websocket_connect` / `codex.websocket_request` (rev 10) | same | `duration_ms`, `success`, `connection_reused`; the endpoint URL is not kept |
 
-Not collected: `codex.user_prompt`, streaming `codex.sse_event` deltas, `codex.websocket_*`, `codex.startup_phase`, `codex.turn_ttft`, `codex.api_request` (it carries no session id) and non-event records. Typed columns reuse the existing ones; the Codex-only fields live in `attributes_json`. Codex reports no cost, so `cost_kind` is `unavailable`.
+Not collected: streaming `codex.sse_event` deltas, `codex.api_request` (live capture on 0.171.0-alpha.13 shows it carries no `conversation.id` or timestamp, so it cannot be tied to a session), and non-event records. `codex.sse_event` `response.completed` also exports `ttft_ms`, now kept in `attributes_json`. Typed columns reuse the existing ones; the Codex-only fields live in `attributes_json`. Codex reports no cost, so `cost_kind` is `unavailable`.
 
 **Privacy finding.** Codex exports the tool call `arguments` and `output` in `codex.tool_result` even with `log_user_prompt = false`, together with the account email and id and the host name. The adapter is an explicit allowlist and reads none of them (a test asserts they never reach the queue or the table). Any other exporter configured for Codex would still receive them.
 
@@ -316,7 +324,9 @@ The native session ID remained the same across the desktop restart/resume. The C
 
 **Still to verify:** desktop hook execution/delivery, normal shutdown flush and another resume cycle with active capture. This run establishes one restart/resume identity check, not flush completeness. No desktop hook policy/trust settings were changed to force execution.
 
-**Configuration state:** the temporary OTel block remains enabled, sending to the local `coodra` project endpoint. It is a user-level fixed-project exporter, so it should be removed or reconfigured before using it to attribute another project's sessions. Roll back by removing only the block between `BEGIN COODRA DESKTOP CAPTURE VERIFICATION` and its matching END marker from `~/.codex/config.toml`, then restart. This preserves intervening config edits. The full private backup remains available if no later edits need preserving.
+**Configuration state (corrected 22 November 2026):** the temporary OTel block was removed from `~/.codex/config.toml` after the user flagged global fixed-project attribution. All other parsed settings were preserved; Codex config loading succeeded. Backup before removal: `~/.codex/config.toml.pre-exporter-removal-20261122-230059` (0600). Fully quit/reopen the desktop app to unload an exporter held by the running process. At removal, read-only inspection found 106 unattached events across four other native session IDs under `coodra`; their actual project attribution is unverified. No rows were deleted or reassigned. The main verification chat had 257 attached events at that snapshot.
+
+**Configuration limitation:** a fixed-project endpoint in user-level `[otel]` affects sessions across repositories. Do not leave a project-specific exporter in global settings as a general multi-project setup. The receiver validates the configured destination project and exact Run/session/harness linkage; it cannot infer the true repository from the configured endpoint. Use explicit per-invocation CLI overrides for isolated capture; safe automatic multi-project desktop routing remains a separate implementation requirement. Project-local `otel` is ignored by Codex and is not a workaround.
 
 The installed daemon was not redeployed during these checks; working-tree reconciliation/UI changes require a later normal build/install. OpenAI documents user-level telemetry configuration and desktop OTel support: [advanced configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#observability-and-telemetry), [managed desktop support](https://learn.chatgpt.com/docs/enterprise/managed-configuration#enforce-opentelemetry-settings).
 
@@ -364,6 +374,8 @@ Left navigation entry **Agent telemetry** (`/telemetry`), shown in the Workspace
 - **Session page** (`/telemetry/<projectId>/<sessionId>`): usage by model, the operation-level reconciliation table with reasons and evidence references, hook health, MCP connections, queue state and the newest 300 evidence rows.
 - **Run page panel.** Each Run page (`/runs/<id>`) shows a strip between the summary and the event list: operations by status with disagreement count, model requests with tokens and estimated cost, hook errors reported by the harness, queued and dead-lettered jobs, and links to the session page and raw events. It appears only on machines that have received telemetry at all, and says so when this particular Run has none. It reads the Run's own project and session, so a Codex Run shows Codex totals.
 - On a Postgres (team-hosted) handle both pages say telemetry is local rather than showing an empty result.
+
+**Approvals and latency (revision 10).** The session page has one block, built by `getTelemetrySession` (`approvals`, `latency`, `prompts`), that reads Claude Code and Codex with the same query: approval outcomes grouped by `decision` and `decision_source`, prompt count and average length, and latency per harness-neutral kind (`tool_call`, `model_request`, `time_to_first_token`, `connection`, `startup`, defined by `LATENCY_KINDS`). A harness that does not report a kind simply has no row for it. Covered by a web query test that feeds both harnesses.
 
 ## Raw events view
 
@@ -448,6 +460,7 @@ Proposal under discussion: keep SQLite as the short-lived local buffer (7 days) 
 
 ## Out of scope and remaining work
 
+- **Not exportable by the harness (revision 10 survey).** Codex 0.171.0-alpha.13 emits no hook-completion or MCP connection-health events, reports no cost, and its `codex.api_request` has no session id. These cannot be captured through OTLP logs; they would need a different source (for example Coodra's own hook timing). Revision 10 is not yet deployed to the installed daemon.
 - **Postgres sync and long-term storage.** Design only; needs a decision (see the open question above): sync raw rows or rollups, receiver outside solo mode, actor identity (Epic 1), a Postgres-side retention job. Not implemented.
 - **MCP attribution.** `mcp_server_connection` does not name the server. In one capture the plugin that has both hooks and an MCP server and is the only third-party plugin installed carried the same `plugin_id_hash` as the connecting plugin server, so it is probably Coodra's, but the harness does not say so and the hash algorithm is unknown (sha256, sha1 and md5 of `coodra@coodra` did not match), so no attribution is claimed or stored.
 - **Additional Codex tool families, remote MCP and desktop capture** beyond the verified CLI exec/patch/local-MCP profiles; desktop export is verified; desktop native-hook execution and shutdown flush remain unresolved (revision 9).

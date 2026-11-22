@@ -234,13 +234,41 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
 
   it('returns OTLP partial rejection for unsupported or expired evidence', async () => {
     const receive = createNativeTelemetryReceiver({ db });
-    expect(await receive('fixture', batch('claude_code.user_prompt', [attr('prompt', 'PRIVATE')]))).toMatchObject({
+    expect(await receive('fixture', batch('claude_code.api_request_body', [attr('prompt', 'PRIVATE')]))).toMatchObject({
       partialSuccess: { rejectedLogRecords: '1' },
     });
     expect(await receive('fixture', batch('claude_code.api_error', [], '1'))).toMatchObject({
       partialSuccess: { rejectedLogRecords: '1' },
     });
     expect(db.raw.prepare('SELECT id FROM pending_jobs').all()).toHaveLength(0);
+  });
+
+  it('keeps Claude Code approval decisions and prompt length, never the prompt', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    await receive(
+      'fixture',
+      batch('claude_code.tool_decision', [
+        attr('tool_name', 'Bash'),
+        attr('tool_use_id', 'toolu_1'),
+        attr('decision', 'accept'),
+        attr('source', 'config'),
+      ]),
+    );
+    await receive(
+      'fixture',
+      batch('claude_code.user_prompt', [attr('prompt', 'PRIVATE_PROMPT'), attr('prompt_length', '17')]),
+    );
+    await drainOutbox(db);
+    const rows = events();
+    expect(rows).toHaveLength(2);
+    expect(
+      JSON.parse(String(rows.find((e) => e.event_name === 'claude_code.tool_decision')?.attributes_json)),
+    ).toMatchObject({
+      decision: 'accept',
+      decision_source: 'config',
+      tool_name: 'Bash',
+    });
+    expect(JSON.stringify(rows)).not.toContain('PRIVATE_PROMPT');
   });
 
   it('does not acknowledge enqueue failure as durable acceptance', async () => {
@@ -707,7 +735,7 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
       expect(JSON.parse(String(events()[0]?.attributes_json))).toMatchObject({ reasoning_tokens: 7 });
     });
 
-    it('keeps approval decisions as attributes and rejects prompts and transport noise', async () => {
+    it('keeps approval decisions and latency/connection health as metadata, and rejects what has no session', async () => {
       await post(
         codexBatch('codex.tool_decision', [
           attr('call_id', 'exec-9'),
@@ -716,18 +744,43 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
           attr('source', 'Config'),
         ]),
       );
-      for (const name of ['codex.user_prompt', 'codex.websocket_request', 'codex.startup_phase', 'codex.api_request']) {
-        expect(await post(codexBatch(name, [attr('prompt', 'PRIVATE_PROMPT')]))).toMatchObject({
-          partialSuccess: { rejectedLogRecords: '1' },
-        });
-      }
-      await drainOutbox(db);
-      expect(JSON.parse(String(events()[0]?.attributes_json))).toMatchObject({
-        decision: 'approved',
-        decision_source: 'Config',
+      await post(codexBatch('codex.user_prompt', [attr('prompt', 'PRIVATE_PROMPT'), attr('prompt_length', '42')]));
+      await post(codexBatch('codex.turn_ttft', [attr('duration_ms', '812')]));
+      await post(
+        codexBatch('codex.startup_phase', [
+          attr('startup.phase', 'mcp_startup'),
+          attr('startup.status', 'ok'),
+          attr('duration_ms', '30'),
+        ]),
+      );
+      await post(
+        codexBatch('codex.websocket_connect', [
+          attr('duration_ms', '95'),
+          attr('success', 'true'),
+          attr('endpoint', 'wss://PRIVATE_HOST/path'),
+        ]),
+      );
+      await post(
+        codexBatch('codex.websocket_request', [
+          attr('duration_ms', '120'),
+          attr('success', 'true'),
+          attr('auth.connection_reused', 'true'),
+        ]),
+      );
+      // api_request is not collected (the real event carries no conversation id) so it is rejected.
+      expect(await post(codexBatch('codex.api_request', [attr('prompt', 'PRIVATE_PROMPT')]))).toMatchObject({
+        partialSuccess: { rejectedLogRecords: '1' },
       });
-      expect(events()).toHaveLength(1);
-      expect(JSON.stringify(events())).not.toContain('PRIVATE_PROMPT');
+      await drainOutbox(db);
+      const byName = (n: string) =>
+        JSON.parse(String(events().find((e) => e.event_name === n)?.attributes_json ?? '{}'));
+      expect(byName('codex.tool_decision')).toMatchObject({ decision: 'approved', decision_source: 'Config' });
+      expect(byName('codex.user_prompt')).toMatchObject({ prompt_length: 42 });
+      expect(byName('codex.turn_ttft')).toMatchObject({ duration_ms: 812 });
+      expect(byName('codex.startup_phase')).toMatchObject({ startup_phase: 'mcp_startup', startup_status: 'ok' });
+      expect(byName('codex.websocket_request')).toMatchObject({ connection_reused: true });
+      expect(events()).toHaveLength(6);
+      expect(JSON.stringify(events())).not.toMatch(/PRIVATE/);
     });
 
     it('keeps each harness on its own sessions and event names', async () => {
