@@ -251,7 +251,9 @@ export async function startHttpTransport(opts: HttpStartOptions): Promise<HttpTr
     const url = req.url ?? '';
     const pathname = url.split('?')[0];
 
-    const telemetryRoute = /^\/telemetry\/(claude_code|codex)\/([a-zA-Z0-9_-]{1,128})\/v1\/logs$/.exec(pathname ?? '');
+    const telemetryRoute = /^\/telemetry\/(claude_code|codex)(?:\/([a-zA-Z0-9_-]{1,128}))?\/v1\/logs$/.exec(
+      pathname ?? '',
+    );
     if (telemetryRoute && opts.telemetryLogs && env.COODRA_MODE === 'solo') {
       const reply = (status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -279,7 +281,7 @@ export async function startHttpTransport(opts: HttpStartOptions): Promise<HttpTr
           reply(
             200,
             await opts.telemetryLogs(
-              telemetryRoute[2] ?? '',
+              telemetryRoute[2] ?? null,
               body,
               telemetryRoute[1] === 'codex' ? 'codex' : 'claude_code',
             ),

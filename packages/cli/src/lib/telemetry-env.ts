@@ -63,7 +63,15 @@ export function readHomeEnvKey(coodraHome: string, key: string): string | null {
 
 export interface ClaudeEnvSnippetInput {
   readonly port: number;
-  readonly projectSlug: string;
+  /**
+   * Pin every event to one project. Omit for the project-neutral endpoint, where Coodra resolves the
+   * project from the harness session id (COOD-124) and leaves unknown sessions unattributed.
+   */
+  readonly projectSlug?: string | null;
+}
+
+function telemetryPath(harness: 'claude_code' | 'codex', slug: string | null | undefined): string {
+  return slug ? `/telemetry/${harness}/${slug}/v1/logs` : `/telemetry/${harness}/v1/logs`;
 }
 
 /** Shell exports that point Claude Code's OpenTelemetry logs exporter at the local receiver. */
@@ -72,7 +80,7 @@ export function claudeCodeEnvSnippet({ port, projectSlug }: ClaudeEnvSnippetInpu
     'export CLAUDE_CODE_ENABLE_TELEMETRY=1',
     'export OTEL_LOGS_EXPORTER=otlp',
     'export OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json',
-    `export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:${port}/telemetry/claude_code/${projectSlug}/v1/logs`,
+    `export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:${port}${telemetryPath('claude_code', projectSlug)}`,
     'export OTEL_LOG_USER_PROMPTS=0',
     'export OTEL_LOG_TOOL_DETAILS=0',
     'export OTEL_LOG_TOOL_CONTENT=0',
@@ -93,7 +101,7 @@ export function codexConfigSnippet({ port, projectSlug }: ClaudeEnvSnippetInput)
     '[otel]',
     'environment = "dev"',
     'log_user_prompt = false',
-    `exporter = { otlp-http = { endpoint = "http://127.0.0.1:${port}/telemetry/codex/${projectSlug}/v1/logs", protocol = "json" } }`,
+    `exporter = { otlp-http = { endpoint = "http://127.0.0.1:${port}${telemetryPath('codex', projectSlug)}", protocol = "json" } }`,
   ].join('\n');
 }
 

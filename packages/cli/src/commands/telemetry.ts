@@ -1,5 +1,3 @@
-import { readCoodraProjectConfig } from '@coodra/shared';
-
 import { EXIT_OK, EXIT_USER_RECOVERABLE } from '../exit-codes.js';
 import { resolveCoodraHome } from '../lib/coodra-home.js';
 import { loadHomeEnv } from '../lib/load-home-env.js';
@@ -60,12 +58,6 @@ function mcpPort(home: string, env: NodeJS.ProcessEnv, cwd: string): number {
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 3100;
 }
 
-async function projectSlug(options: TelemetryOptions, cwd: string): Promise<string | null> {
-  if (options.project !== undefined && options.project.trim() !== '') return options.project.trim();
-  const config = await readCoodraProjectConfig(cwd).catch(() => null);
-  return config?.projectSlug ?? null;
-}
-
 export async function runTelemetryCommand(
   action: string,
   options: TelemetryOptions = {},
@@ -92,18 +84,22 @@ export async function runTelemetryCommand(
       }.`,
     );
     out('  Restart the daemon to apply it:  coodra stop && coodra start');
-    if (act === 'enable') out('  Then point Claude Code and/or Codex at it:  coodra telemetry env --project <slug>');
+    if (act === 'enable') {
+      out('  Then point Claude Code and/or Codex at it:  coodra telemetry env');
+      out(
+        '  Machine-wide setup uses one endpoint: Coodra attributes each session to a project from its registered Run,',
+      );
+      out(
+        '  and keeps unknown sessions unattributed (metadata only, 24 hours, capped). Sessions in folders that do not use',
+      );
+      out('  Coodra reach the receiver too. Opt out any time:  coodra telemetry disable');
+    }
     return io.exit(EXIT_OK);
   }
 
   if (act === 'env') {
-    const slug = await projectSlug(options, cwd);
-    if (slug === null) {
-      io.writeStderr(
-        `${pc.red('✗')} no project slug. Pass --project <slug>, or run inside a project initialised with \`coodra init\`.\n`,
-      );
-      return io.exit(EXIT_USER_RECOVERABLE);
-    }
+    // Neutral by default; `--project <slug>` pins every event to that project instead.
+    const slug = options.project !== undefined && options.project.trim() !== '' ? options.project.trim() : null;
     const harness = options.harness?.trim().toLowerCase();
     if (harness !== undefined && harness !== '' && harness !== 'claude' && harness !== 'codex') {
       io.writeStderr(`${pc.red('✗')} unknown --harness "${options.harness}". Use claude or codex.\n`);

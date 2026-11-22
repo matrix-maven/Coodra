@@ -1570,9 +1570,10 @@ export const nativeTelemetryEvents = sqliteTable(
   {
     id: text('id').primaryKey(),
     orgId: text('org_id'),
-    projectId: text('project_id')
-      .notNull()
-      .references(() => projects.id),
+    // Nullable (COOD-124): events received on the project-neutral route carry no project until a
+    // single registered Run for the same harness + native session resolves it. NULL is structurally
+    // "unknown"; it is never a placeholder project. Attached rows still clear with their project.
+    projectId: text('project_id').references(() => projects.id),
     // Nullable: telemetry is keyed by (project_id, session_id). A Run is attached when one exists
     // (at receipt, at dispatch, or when the Run is created later); NULL means "unattached" and such
     // rows expire sooner. SET NULL (not cascade) so a Run delete keeps the evidence; project delete
@@ -1640,6 +1641,7 @@ export const nativeTelemetryEvents = sqliteTable(
     index('native_telemetry_events_run_time_idx').on(t.runId, t.sourceTimeMs),
     index('native_telemetry_events_run_tool_idx').on(t.runId, t.toolUseId),
     index('native_telemetry_events_session_idx').on(t.projectId, t.sessionId),
+    index('native_telemetry_events_harness_session_idx').on(t.harness, t.sessionId),
     index('native_telemetry_events_received_idx').on(t.receivedAt),
   ],
 );

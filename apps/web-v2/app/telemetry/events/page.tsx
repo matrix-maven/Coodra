@@ -254,12 +254,16 @@ function EventRow({ e }: { e: RawTelemetryEvent }) {
           <Item k="row id" v={e.id} mono />
           <Item k="event" v={e.eventName} mono />
           <Item k="harness / source" v={`${e.harness} / ${e.source}`} mono />
-          <Item k="project" v={e.projectSlug} mono />
+          <Item k="project" v={e.projectSlug ?? 'unattributed — no single registered Run for this session yet'} mono />
           <dt className="muted">session</dt>
           <dd style={{ margin: 0 }}>
-            <Link href={`/telemetry/${encodeURIComponent(e.projectId)}/${encodeURIComponent(e.sessionId)}`}>
+            {e.projectId === null ? (
               <code>{e.sessionId}</code>
-            </Link>
+            ) : (
+              <Link href={`/telemetry/${encodeURIComponent(e.projectId)}/${encodeURIComponent(e.sessionId)}`}>
+                <code>{e.sessionId}</code>
+              </Link>
+            )}
           </dd>
           <dt className="muted">run</dt>
           <dd style={{ margin: 0 }}>

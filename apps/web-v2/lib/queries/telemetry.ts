@@ -709,8 +709,9 @@ export interface TelemetryEventFilters {
 
 export interface RawTelemetryEvent {
   readonly id: string;
-  readonly projectId: string;
-  readonly projectSlug: string;
+  /** NULL = received on the project-neutral route and not yet resolved to a project. */
+  readonly projectId: string | null;
+  readonly projectSlug: string | null;
   readonly runId: string | null;
   readonly harness: string;
   readonly source: string;
@@ -832,7 +833,7 @@ export async function listTelemetryEvents(
   );
   const rows = handle.raw
     .prepare(
-      `SELECT t.*, p.slug AS project_slug FROM native_telemetry_events t JOIN projects p ON p.id = t.project_id
+      `SELECT t.*, p.slug AS project_slug FROM native_telemetry_events t LEFT JOIN projects p ON p.id = t.project_id
         ${clause} ORDER BY t.source_time_ms DESC, t.id LIMIT ?`,
     )
     .all(...params, limit) as Array<Record<string, unknown>>;
@@ -857,8 +858,8 @@ export async function listTelemetryEvents(
     const receivedAtMs = n(r.received_at) * 1000;
     return {
       id: String(r.id),
-      projectId: String(r.project_id),
-      projectSlug: String(r.project_slug),
+      projectId: typeof r.project_id === 'string' ? r.project_id : null,
+      projectSlug: typeof r.project_slug === 'string' ? r.project_slug : null,
       runId: typeof r.run_id === 'string' ? r.run_id : null,
       harness: String(r.harness),
       source: String(r.source),

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { getRunWithEverything, insertRun, migrateSqlite, type SqliteHandle } from '@coodra/db';
+import { deleteProject, getRunWithEverything, insertRun, migrateSqlite, type SqliteHandle } from '@coodra/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { __internal as envInternal } from '../../../src/config/env.js';
 import { ToolRegistry } from '../../../src/framework/tool-registry.js';
@@ -816,6 +816,90 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
       await drainOutbox(db);
       expect(events()).toMatchObject([{ harness: 'codex', tool_use_id: 'h1', run_id: 'codex-run' }]);
       expect((await send(claudeUrl.replace('/claude_code/', '/gemini/'), {})).status).toBe(404);
+    });
+  });
+
+  describe('project-neutral route (COOD-124)', () => {
+    const neutral = async (b: unknown) => createNativeTelemetryReceiver({ db })(null, b, 'claude_code');
+    const slugged = async (b: unknown) => createNativeTelemetryReceiver({ db })('fixture', b, 'claude_code');
+
+    it('resolves project and Run from the single registered Run for the session', async () => {
+      await neutral(batch('claude_code.api_request', [attr('input_tokens', '5')]));
+      await drainOutbox(db);
+      expect(events()).toMatchObject([{ project_id: 'project', run_id: 'run' }]);
+    });
+
+    it('keeps an unknown session unattributed, then attaches it once, without changing the row id', async () => {
+      const b = batch('claude_code.api_request', [attr('session.id', 'later-session')]);
+      await neutral(b);
+      await drainOutbox(db);
+      const before = events();
+      expect(before).toMatchObject([{ project_id: null, run_id: null }]);
+      await insertRun(db, {
+        id: 'later-run',
+        projectId: 'project',
+        sessionId: 'later-session',
+        agentType: 'claude_code',
+        mode: 'solo',
+      });
+      const after = events();
+      expect(after).toMatchObject([{ project_id: 'project', run_id: 'later-run' }]);
+      expect(after[0]?.id).toBe(before[0]?.id);
+    });
+
+    it('never guesses when two projects hold a Run for the same harness and session', async () => {
+      db.raw
+        .prepare("INSERT INTO projects (id, slug, org_id, name) VALUES ('project-b', 'fixture-b', 'org', 'B')")
+        .run();
+      db.raw
+        .prepare(
+          "INSERT INTO runs (id, project_id, session_id, agent_type, mode) VALUES ('run-b', 'project-b', 'native-session', 'claude_code', 'solo')",
+        )
+        .run();
+      await neutral(batch());
+      await drainOutbox(db);
+      expect(events()).toMatchObject([{ project_id: null, run_id: null }]);
+    });
+
+    it('keeps one replay identity across the neutral and slug routes', async () => {
+      const b = batch('claude_code.api_request', [attr('input_tokens', '9')]);
+      await neutral(b);
+      await slugged(b);
+      await drainOutbox(db);
+      expect(events()).toHaveLength(1);
+    });
+
+    it('deleting a project also removes its still-unattributed telemetry and queued writes', async () => {
+      // Queued only, never dispatched: still unattributed when the project is deleted.
+      await neutral(batch('claude_code.api_request', [attr('session.id', 'orphan')]));
+      db.raw
+        .prepare(
+          "INSERT INTO runs (id, project_id, session_id, agent_type, mode) VALUES ('orphan-run', 'project', 'orphan', 'claude_code', 'solo')",
+        )
+        .run();
+      await drainOutbox(db);
+      db.raw.prepare('UPDATE native_telemetry_events SET project_id = NULL, run_id = NULL').run();
+      db.raw
+        .prepare(
+          `INSERT INTO pending_jobs (id, queue, payload, status) VALUES ('native_telemetry_queued', 'native_telemetry', '{"projectId":null,"harness":"claude_code","sessionId":"orphan"}', 'pending')`,
+        )
+        .run();
+      await deleteProject(db, 'project');
+      expect(events()).toHaveLength(0);
+      expect(db.raw.prepare("SELECT id FROM pending_jobs WHERE id = 'native_telemetry_queued'").all()).toHaveLength(0);
+    });
+
+    it('is served on /telemetry/<harness>/v1/logs', async () => {
+      const slugUrl = await listen();
+      const url = slugUrl.replace('/fixture/v1/logs', '/v1/logs');
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(batch()),
+      });
+      expect(res.status).toBe(200);
+      await drainOutbox(db);
+      expect(events()).toMatchObject([{ project_id: 'project', run_id: 'run' }]);
     });
   });
 });

@@ -100,7 +100,8 @@ export async function insertMemoryAccessEvent(db: DbHandle, row: InsertMemoryAcc
 export interface InsertNativeTelemetryEventRow {
   readonly id: string;
   readonly orgId?: string | null;
-  readonly projectId: string;
+  /** NULL = project unknown (project-neutral route); resolved later with the Run, see `resolveNativeSessionRun`. */
+  readonly projectId: string | null;
   /** NULL = unattached (no Run known yet); attached later by `attachNativeTelemetryToRun`. */
   readonly runId: string | null;
   readonly harness: string;
@@ -239,5 +240,40 @@ export async function attachNativeTelemetryToRun(
     SET run_id = (SELECT id FROM runs WHERE project_id = ${projectId} AND session_id = ${sessionId} AND agent_type = ${harness})
     WHERE project_id = ${projectId} AND session_id = ${sessionId} AND harness = ${harness} AND run_id IS NULL
       AND EXISTS (SELECT 1 FROM runs WHERE project_id = ${projectId} AND session_id = ${sessionId} AND agent_type = ${harness})`);
+  // COOD-124: rows received on the project-neutral route have no project yet. They bind only
+  // when exactly one Run, in any project, matches this harness and native session; an ambiguous
+  // session stays unattributed. The row id (replay identity) never changes.
+  const neutral = await attachNativeTelemetryBySession(db, sessionId, harness);
+  return result.changes + neutral;
+}
+
+/**
+ * COOD-124 — the single Run a native session belongs to, across all projects, or null when
+ * there is none or more than one. Ambiguity is never resolved by guessing.
+ */
+export async function resolveNativeSessionRun(
+  db: DbHandle,
+  sessionId: string,
+  harness: string,
+): Promise<{ readonly runId: string; readonly projectId: string } | null> {
+  if (db.kind !== 'sqlite') return null;
+  const rows = await db.db.all<{ id: string; project_id: string }>(
+    sql`SELECT id, project_id FROM runs WHERE session_id = ${sessionId} AND agent_type = ${harness} LIMIT 2`,
+  );
+  const only = rows.length === 1 ? rows[0] : undefined;
+  return only === undefined ? null : { runId: only.id, projectId: only.project_id };
+}
+
+/** Bind project-less rows of one native session to its single Run. Returns rows changed. */
+export async function attachNativeTelemetryBySession(
+  db: DbHandle,
+  sessionId: string,
+  harness: string,
+): Promise<number> {
+  const run = await resolveNativeSessionRun(db, sessionId, harness);
+  if (run === null || db.kind !== 'sqlite') return 0;
+  const result = await db.db.run(sql`UPDATE native_telemetry_events
+    SET project_id = ${run.projectId}, run_id = ${run.runId}
+    WHERE project_id IS NULL AND session_id = ${sessionId} AND harness = ${harness}`);
   return result.changes;
 }

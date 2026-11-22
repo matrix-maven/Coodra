@@ -104,7 +104,7 @@ describe('coodra telemetry', () => {
     expect(JSON.parse(out.join(''))).toMatchObject({ persisted: true, receiver: 'unreachable', port: 3100 });
   });
 
-  it('env prints the exports with the daemon port and project, and needs a slug', async () => {
+  it('env prints the exports with the daemon port; neutral by default, pinned with --project', async () => {
     await run('env', { project: 'demo' }, { env: { MCP_SERVER_PORT: '3105' } });
     expect(out.join('')).toContain(
       'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:3105/telemetry/claude_code/demo/v1/logs',
@@ -112,9 +112,12 @@ describe('coodra telemetry', () => {
     expect(out.join('')).toContain('OTEL_LOG_USER_PROMPTS=0');
     out = [];
     err = [];
-    await run('env');
-    expect(code).toBe(1);
-    expect(err.join('')).toContain('--project');
+    await run('env', {}, { env: { MCP_SERVER_PORT: '3105' } });
+    expect(code).toBe(0);
+    expect(out.join('')).toContain(
+      'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:3105/telemetry/claude_code/v1/logs',
+    );
+    expect(out.join('')).not.toContain('/telemetry/claude_code/demo/');
   });
 
   it('rejects an unknown action', async () => {

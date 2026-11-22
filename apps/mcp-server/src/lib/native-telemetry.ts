@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { NativeTelemetryPayloadV1 } from '@coodra/cli/lib/outbox';
-import { type DbHandle, lookupProjectBySlug, scheduleDurableWrite, sqliteSchema } from '@coodra/db';
+import {
+  type DbHandle,
+  lookupProjectBySlug,
+  resolveNativeSessionRun,
+  scheduleDurableWrite,
+  sqliteSchema,
+} from '@coodra/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -12,7 +18,8 @@ export interface NativeTelemetryObservation {
   readonly eventName: string;
   readonly sourceTimeUnixNano: string;
   readonly receivedAt: string;
-  readonly projectId: string;
+  /** NULL on the project-neutral route until a single registered Run for the session resolves it. */
+  readonly projectId: string | null;
   /** NULL when no Run exists for the native session yet (unattached evidence). */
   readonly runId: string | null;
   readonly sessionId: string;
@@ -282,7 +289,8 @@ export class TelemetryRequestError extends Error {
 }
 
 export type TelemetryLogsReceiver = (
-  projectSlug: string,
+  /** NULL = project-neutral route: the project is resolved per session, never assumed. */
+  projectSlug: string | null,
   body: unknown,
   harness?: NativeHarness,
 ) => Promise<{
@@ -347,8 +355,8 @@ export function createNativeTelemetryReceiver(deps: {
       ),
     );
     if (records.length > 256) throw new TelemetryRequestError(413, 'too_many_log_records');
-    const project = await lookupProjectBySlug(deps.db, projectSlug);
-    if (!project) throw new TelemetryRequestError(404, 'project_not_found');
+    const project = projectSlug === null ? null : await lookupProjectBySlug(deps.db, projectSlug);
+    if (projectSlug !== null && !project) throw new TelemetryRequestError(404, 'project_not_found');
     let rejected = 0;
     const pending: { id: string; payload: NativeTelemetryPayloadV1 }[] = [];
     for (const { record, resource } of records) {
@@ -381,16 +389,25 @@ export function createNativeTelemetryReceiver(deps: {
         continue;
       }
       // Resolve exact project + harness + native session; do not normalize away native identity.
-      const t = sqliteSchema.runs;
-      const rows = await deps.db.db
-        .select({ id: t.id })
-        .from(t)
-        .where(and(eq(t.projectId, project.id), eq(t.sessionId, sessionId), eq(t.agentType, harness)))
-        .limit(1);
-      // No Run yet is accepted, not retried: the hooks may never create one, and that is exactly
-      // the evidence an independent channel exists to keep. The row stays unattached (run_id NULL)
-      // until a Run for the same project + session + harness appears.
-      const run = rows[0] ?? null;
+      // On the project-neutral route the project comes only from a single matching Run in any
+      // project; zero or several matches stay unattributed (never a default project).
+      let run: { id: string; projectId: string | null } | null;
+      if (project === null) {
+        const resolved = await resolveNativeSessionRun(deps.db, sessionId, harness);
+        run = resolved === null ? null : { id: resolved.runId, projectId: resolved.projectId };
+      } else {
+        const t = sqliteSchema.runs;
+        const rows = await deps.db.db
+          .select({ id: t.id })
+          .from(t)
+          .where(and(eq(t.projectId, project.id), eq(t.sessionId, sessionId), eq(t.agentType, harness)))
+          .limit(1);
+        // No Run yet is accepted, not retried: the hooks may never create one, and that is exactly
+        // the evidence an independent channel exists to keep. The row stays unattached (run_id NULL)
+        // until a Run for the same project + session + harness appears.
+        run = rows[0] === undefined ? null : { id: rows[0].id, projectId: project.id };
+      }
+      const resolvedProjectId = project?.id ?? run?.projectId ?? null;
       const observation: NativeTelemetryObservation = {
         version: 1,
         harness,
@@ -398,7 +415,7 @@ export function createNativeTelemetryReceiver(deps: {
         eventName: name,
         sourceTimeUnixNano: nano,
         receivedAt: new Date().toISOString(),
-        projectId: project.id,
+        projectId: resolvedProjectId,
         runId: run?.id ?? null,
         sessionId,
         attributes: safe,
@@ -409,8 +426,9 @@ export function createNativeTelemetryReceiver(deps: {
             : 'unavailable',
       };
       // Excludes receipt time and raw content. Source timestamp prevents sequence-reset collisions on resume.
-      // runId is excluded so the same event keeps one identity whether or not a Run existed at receipt.
-      const { receivedAt: _receivedAt, runId: _runId, ...identity } = observation;
+      // runId and projectId are excluded so the same event keeps one identity whether or not a Run or
+      // project was known at receipt (slug route, neutral route, replay after attachment).
+      const { receivedAt: _receivedAt, runId: _runId, projectId: _projectId, ...identity } = observation;
       const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
       const id = `native_telemetry_${digest}`;
       const num = (key: string): number | null => {
@@ -432,7 +450,7 @@ export function createNativeTelemetryReceiver(deps: {
         payload: {
           v: 1,
           rowId: id,
-          projectId: project.id,
+          projectId: resolvedProjectId,
           runId: run?.id ?? null,
           harness: observation.harness,
           source: observation.source,
@@ -502,7 +520,7 @@ export function createNativeTelemetryReceiver(deps: {
         id,
         queue: 'native_telemetry',
         payload,
-        projectId: payload.projectId,
+        ...(payload.projectId !== null ? { projectId: payload.projectId } : {}),
         ...(payload.runId !== null ? { runId: payload.runId } : {}),
       });
     }

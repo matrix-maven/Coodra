@@ -1,4 +1,5 @@
 import {
+  attachNativeTelemetryBySession,
   attachNativeTelemetryToRun,
   closeRun,
   type DbHandle,
@@ -166,7 +167,8 @@ export interface MemoryAccessPayloadV1 {
 export interface NativeTelemetryPayloadV1 {
   readonly v: 1;
   readonly rowId: string;
-  readonly projectId: string;
+  /** NULL when received on the project-neutral route and not yet resolved (COOD-124). */
+  readonly projectId: string | null;
   /** NULL when no Run existed at receipt; attached at dispatch or when the Run is created. */
   readonly runId: string | null;
   readonly harness: string;
@@ -566,7 +568,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           const receivedAt = typeof payload.receivedAt === 'string' ? new Date(payload.receivedAt) : null;
           if (
             typeof rowId !== 'string' ||
-            typeof projectId !== 'string' ||
+            (projectId !== null && typeof projectId !== 'string') ||
             runId === undefined ||
             typeof harness !== 'string' ||
             typeof source !== 'string' ||
@@ -629,7 +631,8 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             receivedAt,
           });
           // The Run may have been created between receipt and dispatch.
-          if (runId === null) await attachNativeTelemetryToRun(deps.db, projectId, sessionId, harness);
+          if (projectId === null) await attachNativeTelemetryBySession(deps.db, sessionId, harness);
+          else if (runId === null) await attachNativeTelemetryToRun(deps.db, projectId, sessionId, harness);
           log.debug({ event: 'native_telemetry_dispatched', rowId, eventName }, 'native_telemetry row dispatched');
           return SUCCESS;
         }

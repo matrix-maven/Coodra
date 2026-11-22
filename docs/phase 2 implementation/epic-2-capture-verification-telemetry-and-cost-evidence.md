@@ -46,6 +46,7 @@ Final pre-commit verification: 113 focused tests passed (22 shared reconciliatio
 | --- | --- |
 | 1 (`279abd4`) | Receiver, allowlist, replay identity, retention. Stored in `run_events` with `phase = 'telemetry'`. No schema change |
 | 2 | **New table `native_telemetry_events`** (SQLite + Postgres schema, migrations `sqlite/0041`, `postgres/0043`), new outbox queue `native_telemetry`, dispatcher branch, `insertNativeTelemetryEvent`, project-delete wiring, tests. Receiver and retention moved to the new table. The ROI query filter added in rev 1 was reverted because `run_events` no longer holds telemetry |
+| 11 (COOD-124) | **Project-neutral route.** `POST /telemetry/<claude_code|codex>/v1/logs` with no slug. `native_telemetry_events.project_id` is nullable (SQLite `0045` rebuild, Postgres `0046`), plus index `(harness, session_id)`. The project is resolved from the single registered Run matching harness + native session in any project; zero or several matches stay unattributed (never a default project). Unattributed rows attach later at dispatch or when `insertRun` registers the Run, in place, so the row id never changes. Replay identity now excludes the project as well as the Run. `coodra telemetry env` prints the neutral endpoint by default; `--project <slug>` pins one project (the slug route is unchanged and still validated). Deleting a project also removes unattributed rows and queued writes for that project's sessions |
 | 10 | **Remaining collectable events.** Claude Code `tool_decision` and `user_prompt` (length only); Codex `user_prompt` (length only), `turn_ttft`, `startup_phase`, `websocket_connect`, `websocket_request`. Allowlist-only change, no schema change |
 | 8 | **Codex capture verification.** Live paired CLI/hooks evidence, native-ID reconciliation for inner exec operations, explicit outer-wrapper exclusions, and startup attachment on MCP Run creation/reuse. No schema change |
 | 7 | **Codex, CLI, Run panel, limits.** (a) Codex adapter on `POST /telemetry/codex/<slug>/v1/logs`, no schema change. (b) `coodra telemetry enable|disable|status|env`, persisted in `<COODRA_HOME>/.env`. (c) A telemetry panel on each Run page. (d) Local caps now default to 50,000 retained and 5,000 unattached rows (measured), configurable by env. (e) Live findings on exporter flush, retry and signal handling |
@@ -376,6 +377,16 @@ Left navigation entry **Agent telemetry** (`/telemetry`), shown in the Workspace
 - On a Postgres (team-hosted) handle both pages say telemetry is local rather than showing an empty result.
 
 **Approvals and latency (revision 10).** The session page has one block, built by `getTelemetrySession` (`approvals`, `latency`, `prompts`), that reads Claude Code and Codex with the same query: approval outcomes grouped by `decision` and `decision_source`, prompt count and average length, and latency per harness-neutral kind (`tool_call`, `model_request`, `time_to_first_token`, `connection`, `startup`, defined by `LATENCY_KINDS`). A harness that does not report a kind simply has no row for it. Covered by a web query test that feeds both harnesses.
+
+## Project-neutral route (COOD-124)
+
+One machine-wide exporter can serve every repository: `http://127.0.0.1:<port>/telemetry/<claude_code|codex>/v1/logs`. Attribution flow: native session id and harness → registered Runs (`runs.session_id`, `runs.agent_type`) → exactly one match gives `project_id` and `run_id`; none or several leaves both NULL.
+
+- **Late attachment.** `attachNativeTelemetryBySession` runs at outbox dispatch and from `insertRun` (via `attachNativeTelemetryToRun`). It updates project and Run in place; the row id (replay identity) is unchanged, and replaying the same event through the slug route is still a no-op.
+- **Retention.** Unattributed rows are unattached rows: 24 hours, and they count against the unattached budget (5,000 by default). Attributed rows keep the seven-day retention.
+- **Deletion.** `deleteProject` first removes unattributed rows and queued `native_telemetry` jobs whose harness and session belong to the project's Runs, then the attributed rows, so deleted evidence cannot reappear as unattributed or reattach.
+- **Visibility and control.** Sessions from folders that do not use Coodra also reach the receiver (metadata only). `coodra telemetry enable` says so and `coodra telemetry disable` opts out. The raw events view shows such rows as "unattributed"; they are left out of the per-project sessions list.
+- **Not implemented:** inferring the project from a working directory (no verified source for it in either exporter) and moving existing slug-pinned exporters.
 
 ## Raw events view
 

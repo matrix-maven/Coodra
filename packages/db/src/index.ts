@@ -37,6 +37,7 @@ export {
   upsertControls,
 } from './control-catalog.js';
 export {
+  attachNativeTelemetryBySession,
   attachNativeTelemetryToRun,
   type CloseRunArgs,
   closeRun,
@@ -48,6 +49,7 @@ export {
   insertNativeTelemetryEvent,
   insertRun,
   insertRunEvent,
+  resolveNativeSessionRun,
 } from './destinations.js';
 export { type EnsureDefaultPolicyResult, ensureDefaultPolicy } from './ensure-default-policy.js';
 export { ensureGlobalProject, GLOBAL_PROJECT_ID, GLOBAL_PROJECT_SLUG } from './ensure-global-project.js';
