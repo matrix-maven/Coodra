@@ -48,7 +48,6 @@ import {
 } from '@coodra/shared/hooks';
 import { readCoodraProjectConfig } from '@coodra/shared/project-config';
 import { renderWorkflowPolicyContext } from '@coodra/shared/workflow-policy';
-
 import type { IdempotencyKey } from '../../framework/idempotency.js';
 import type { RunRecordResult, ToolContext } from '../../framework/tool-context.js';
 import { getActorIdentity } from '../../lib/actor-identity.js';
@@ -60,6 +59,7 @@ import {
   stopContinuationReason,
 } from '../../lib/checkpoint.js';
 import { selectDiversifiedRecentContextPacks } from '../../lib/context-pack.js';
+import { type DecisionProvenanceView, decisionAuthorityLabel } from '../../lib/decision-provenance.js';
 import { composeTeachingReason, findMotivatingDecisions, pathFromToolInput } from '../../lib/policy-teaching.js';
 import { selectPromptRelevantContext } from '../../lib/prompt-context.js';
 import { readWorkPackBinding, toolSourceBinding, unknownWorkPackBinding } from '../../lib/work-pack-binding.js';
@@ -752,7 +752,11 @@ interface SurfacedPack {
 function renderRecentContextManifest(
   packs: ReadonlyArray<SurfacedPack>,
   overflow: ReadonlyArray<{ readonly workPackSlug: string; readonly hiddenCount: number }>,
-  decisions: ReadonlyArray<{ readonly id: string; readonly description: string }>,
+  decisions: ReadonlyArray<{
+    readonly id: string;
+    readonly description: string;
+    readonly provenance?: DecisionProvenanceView | undefined;
+  }>,
 ): string | null {
   if (packs.length === 0 && decisions.length === 0) return null;
   const lines = ['## Recent context (index)'];
@@ -778,7 +782,7 @@ function renderRecentContextManifest(
   if (decisions.length > 0) {
     lines.push('', 'Active decisions (ids only — `coodra__query_decisions` for rationale):');
     for (const decision of decisions.slice(0, MAX_RECENT_DECISIONS_SHOWN)) {
-      lines.push(`- \`${decision.id}\` ${decision.description}`);
+      lines.push(`- \`${decision.id}\` [${decisionAuthorityLabel(decision.provenance)}] ${decision.description}`);
     }
   }
   return lines.join('\n');
@@ -815,7 +819,11 @@ function manifestModeEnabled(): boolean {
 function renderRecentContext(
   packs: ReadonlyArray<SurfacedPack>,
   overflow: ReadonlyArray<{ readonly workPackSlug: string; readonly hiddenCount: number }>,
-  decisions: ReadonlyArray<{ readonly description: string; readonly rationale: string }>,
+  decisions: ReadonlyArray<{
+    readonly description: string;
+    readonly rationale: string;
+    readonly provenance?: DecisionProvenanceView | undefined;
+  }>,
 ): string | null {
   if (packs.length === 0 && decisions.length === 0) return null;
   const lines = ['## Recent context'];
@@ -846,7 +854,7 @@ function renderRecentContext(
   if (decisions.length > 0) {
     lines.push('', 'Hot decisions (active, non-superseded):');
     for (const decision of decisions.slice(0, MAX_RECENT_DECISIONS_SHOWN)) {
-      lines.push(`- ${decision.description} — ${decision.rationale}`);
+      lines.push(`- [${decisionAuthorityLabel(decision.provenance)}] ${decision.description} — ${decision.rationale}`);
     }
   }
   lines.push(

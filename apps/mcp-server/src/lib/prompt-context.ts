@@ -1,6 +1,5 @@
 import type { DbHandle } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
-
 import type { ToolContext } from '../framework/tool-context.js';
 import { createQueryDecisionsHandler } from '../tools/query-decisions/handler.js';
 import type { DecisionEntry } from '../tools/query-decisions/schema.js';
@@ -8,6 +7,7 @@ import { createQueryDecisionsByFileHandler } from '../tools/query-decisions-by-f
 import type { QueryDecisionsByFileOutput } from '../tools/query-decisions-by-file/schema.js';
 import { createSearchPacksNlHandler } from '../tools/search-packs-nl/handler.js';
 import type { PackResult } from '../tools/search-packs-nl/schema.js';
+import { decisionAuthorityLabel } from './decision-provenance.js';
 
 const logger = createLogger('mcp-server.prompt_context');
 
@@ -200,8 +200,8 @@ function shortText(value: string, max: number): string {
   return `${normalized.slice(0, max - 1).trimEnd()}...`;
 }
 
-function renderDecision(decision: Pick<DecisionEntry, 'id' | 'description' | 'rationale'>): string {
-  return `- Decision ${decision.id}: ${shortText(decision.description, 120)} — ${shortText(decision.rationale, 160)}`;
+function renderDecision(decision: Pick<DecisionEntry, 'id' | 'description' | 'rationale' | 'provenance'>): string {
+  return `- Decision ${decision.id} [${decisionAuthorityLabel(decision.provenance)}]: ${shortText(decision.description, 120)} — ${shortText(decision.rationale, 160)}`;
 }
 
 function renderPack(pack: Pick<PackResult, 'id' | 'title' | 'excerpt'>): string {

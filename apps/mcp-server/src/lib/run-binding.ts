@@ -127,6 +127,9 @@ export function createRunBindingRegistry(): RunBindingRegistry {
 
   return {
     observe({ sessionId, toolName, input, output }) {
+      // Provenance-aware Decision recording names source history, not recorder identity.
+      if (toolName === 'record_decision' && output !== null && typeof output === 'object' && 'provenance' in output)
+        return;
       // Checkpoint saves name the SOURCE Run; recovery/delegation may author from another Run.
       if (
         toolName === 'save_context_pack' &&

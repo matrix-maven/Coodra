@@ -5,6 +5,12 @@ import { classifyImpactTarget, createLogger, type DecisionTargetType } from '@co
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
 import { requireActorIdentityForTeamMode } from '../../lib/actor-identity.js';
+import { resolveCheckpointAuthor } from '../../lib/checkpoint-author.js';
+import {
+  decisionContentDigest,
+  freezeDecisionProvenance,
+  readDecisionProvenance,
+} from '../../lib/decision-provenance.js';
 import { decisionSourceBinding, readWorkPackBinding, unknownWorkPackBinding } from '../../lib/work-pack-binding.js';
 import type { RecordDecisionInput, RecordDecisionOutput } from './schema.js';
 
@@ -641,6 +647,12 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
     input: RecordDecisionInput,
     ctx: ToolContext,
   ): Promise<RecordDecisionOutput> {
+    if (input.provenance !== undefined && (deps.db.kind !== 'sqlite' || process.env.COODRA_MODE === 'team'))
+      return {
+        ok: false,
+        error: 'provenance_unsupported',
+        howToFix: 'Structured provenance currently supports local solo SQLite; it was not persisted.',
+      };
     const bindingAtReceipt =
       deps.db.kind === 'sqlite' ? readWorkPackBinding(deps.db, input.runId) : unknownWorkPackBinding();
     const runAttribution = await selectRunAttribution(deps.db, input.runId);
@@ -684,6 +696,37 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
     const actor = auth.actor;
     const existingDecisionBeforeInsert = await selectByIdempotencyKey(deps.db, idempotencyKey);
     const candidateDecisionId = existingDecisionBeforeInsert?.id ?? `dec_${randomUUID()}`;
+    // Freeze before inserting content. Legacy rows are not retroactively stamped by a retry.
+    const priorProvenance =
+      existingDecisionBeforeInsert === null ? null : readDecisionProvenance(deps.db, existingDecisionBeforeInsert.id);
+    let frozenProvenance = priorProvenance?.record ?? null;
+    if (deps.db.kind === 'sqlite' && existingDecisionBeforeInsert === null && process.env.COODRA_MODE !== 'team') {
+      const prepared = freezeDecisionProvenance(deps.db, {
+        runId: input.runId,
+        projectId: runAttribution.projectId,
+        key: idempotencyKey,
+        recorder: await resolveCheckpointAuthor(deps.db, ctx, runAttribution.projectId),
+        now: ctx.now(),
+        contentDigest: decisionContentDigest({
+          description: input.description,
+          rationale: input.rationale,
+          alternatives: alternativesJson,
+          context: input.context ?? null,
+          impact: impactJson,
+          confidence: input.confidence ?? null,
+          reversible: input.reversible ?? null,
+        }),
+        reported: input.provenance ?? { selection: 'unknown' },
+      });
+      if (!prepared.ok)
+        return {
+          ok: false,
+          error: prepared.error,
+          howToFix:
+            'Use exact privacy-processed source event references in this project, or preserve an explicitly unverified conversation reference. No Decision was inserted.',
+        };
+      frozenProvenance = prepared.record;
+    }
     if (input.supersedesDecisionIds !== undefined && input.supersedesDecisionIds.length > 0) {
       const targetRows = await selectDecisionTargets(deps.db, input.supersedesDecisionIds);
       for (const targetDecisionId of new Set(input.supersedesDecisionIds)) {
@@ -697,6 +740,20 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
               'Only pass supersedesDecisionIds that exist in this project. Query decisions first, then retry with the exact decision id.',
           };
         }
+        const targetProvenance = readDecisionProvenance(deps.db, targetDecisionId);
+        if (
+          frozenProvenance?.reported.selection === 'proposal' ||
+          priorProvenance?.status === 'unavailable' ||
+          priorProvenance?.status === 'content_changed' ||
+          targetProvenance.status === 'unavailable' ||
+          targetProvenance.record?.reported.selection === 'user_agreed'
+        )
+          return {
+            ok: false,
+            error: 'provenance_conflict',
+            howToFix:
+              'Record the proposal or contradictory evidence without a supersedes edge. This capture contract cannot establish authority to replace reported user agreement; authorized lifecycle reconciliation remains pending.',
+          };
         if (
           targetDecisionId === candidateDecisionId ||
           (await wouldCreateSupersessionCycle(deps.db, candidateDecisionId, targetDecisionId))
@@ -876,6 +933,7 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
       createdAt: createdAt.toISOString(),
       created: inserted,
       relatedDecisionCandidates: candidates,
+      provenance: readDecisionProvenance(deps.db, id),
     };
   };
 }

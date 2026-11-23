@@ -2,6 +2,7 @@ import { type DbHandle, postgresSchema, sqliteSchema } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
 import { and, desc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
+import { readDecisionProvenance } from '../../lib/decision-provenance.js';
 import { toSqliteFtsQuery } from '../../lib/fts-query.js';
 import type { DecisionEntry, QueryDecisionsInput, QueryDecisionsOutput } from './schema.js';
 
@@ -437,7 +438,10 @@ export function createQueryDecisionsHandler(deps: QueryDecisionsHandlerDeps) {
     );
     return {
       ok: true,
-      decisions: rows.map((row) => toEntry(row, supersededBy.get(row.id) ?? null)),
+      decisions: rows.map((row) => ({
+        ...toEntry(row, supersededBy.get(row.id) ?? null),
+        provenance: readDecisionProvenance(deps.db, row.id),
+      })),
       ...(input.workPackId !== undefined || input.issueRef !== undefined
         ? {
             associationScope: 'explicit_artifact_links' as const,

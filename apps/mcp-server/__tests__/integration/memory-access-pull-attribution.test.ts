@@ -148,11 +148,11 @@ describe('pull attribution — transport session id is not an agent session id',
   it('attributes the pull once the agent has asserted its run on this connection', async () => {
     const { registry, recorder } = buildRegistry(h);
 
-    // The agent hands back the run id the SessionStart manifest gave
-    // it. This is an attribution field, not a retrieval filter.
+    // Resolve the caller identity explicitly. A provenance-aware Decision
+    // may name source history and cannot establish recorder identity.
     const bind = await registry.handleCall(
-      'record_decision',
-      { runId: RUN_ID, description: 'a decision made this session', rationale: 'why' },
+      'get_run_id',
+      { projectSlug: SLUG, agentSessionId: AGENT_SESSION },
       TRANSPORT_SESSION,
       { agentType: 'claude_code' },
     );
@@ -236,12 +236,9 @@ describe('pull attribution — the cohort actually pairs', () => {
       items: [{ memoryType: 'decision', memoryId: 'dec_a', position: 0, bytes: 120 }],
     });
 
-    await registry.handleCall(
-      'record_decision',
-      { runId: RUN_ID, description: 'bind this session', rationale: 'why' },
-      TRANSPORT_SESSION,
-      { agentType: 'claude_code' },
-    );
+    await registry.handleCall('get_run_id', { projectSlug: SLUG, agentSessionId: AGENT_SESSION }, TRANSPORT_SESSION, {
+      agentType: 'claude_code',
+    });
     await queryDecisions(registry);
     await settleAndDrain(h);
 

@@ -3,6 +3,7 @@ import { createLogger } from '@coodra/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
 import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
+import { readDecisionProvenance } from '../../lib/decision-provenance.js';
 import {
   READ_CONTEXT_PACK_DEFAULT_DECISIONS_LIMIT,
   READ_CONTEXT_PACK_MAX_CONTENT_BYTES,
@@ -288,6 +289,7 @@ export function createReadContextPackHandler(deps: ReadContextPackHandlerDeps) {
       source: normalizeSource(pack.source),
       meta: safeJsonParseMeta(pack.meta),
       decisions: decisionRows.map((r) => ({
+        provenance: readDecisionProvenance(deps.db, r.id),
         id: r.id,
         description: r.description,
         rationale: r.rationale,

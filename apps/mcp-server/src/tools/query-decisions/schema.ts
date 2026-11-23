@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decisionProvenanceViewSchema } from '../../lib/decision-provenance.js';
 
 /**
  * Input + output schemas for `coodra__query_decisions` (Slice 4 — 2026-05-03 audit).
@@ -89,6 +90,7 @@ export const queryDecisionsInputSchema = z
 
 const decisionEntrySchema = z
   .object({
+    provenance: decisionProvenanceViewSchema.optional(),
     id: z.string().min(1).describe('decisions.id, e.g. dec_<uuid>.'),
     runId: z
       .string()

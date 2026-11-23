@@ -4,7 +4,7 @@ Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse
 
 ## Current state at a glance (23 November 2026)
 
-Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). Revision 3 live fixes are committed as `d872920`. Revision 4 attribution changes are locally implemented; verification is recorded below. Nothing is pushed or deployed. Epic 1 is **not complete**.
+Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). Revision 3 live fixes are committed as `d872920`. Revision 4 attribution is committed as `60f5869`. Revision 5 adds local Decision provenance; verification is recorded below. Nothing is pushed or deployed. Epic 1 is **not complete**.
 
 | Area | Status |
 | --- | --- |
@@ -16,7 +16,7 @@ Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read fo
 | Compaction | Claude Code `PreCompact` never blocks regardless of setting; **manual** compaction observed live; automatic/error-recovery compaction not observed |
 | Delegation to a subagent / distinct author identity | Source and transport-bound author are separated in Revision 4 fixtures; live delegation remains **unverified** |
 | Source-time Work Pack attribution | Revision 4 local SQLite implementation and fixtures; accepted pre-tool binding is frozen, missing history stays unknown; live verification pending |
-| Decision provenance contract (Epic 3 minimum) | **Not done** |
+| Decision provenance contract (Epic 3 minimum) | Revision 5 local reporting/identity/content-evidence contract; independent authority verification and full Epic 3 lifecycle remain pending |
 | Postgres/team parity, other harnesses | **Not done** (tools return `unsupported_storage`; non-Claude hosts keep the old nudge) |
 
 Acceptance cases (table under "Acceptance evidence to collect") against live evidence:
@@ -256,7 +256,7 @@ COOD-117 consumes Epic 1 attempt/snapshot/persisted-result evidence for observab
 
 ## Next implementation step
 
-Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host and is committed. Revision 4 implements local source/author and source-time task association. Next: minimum Epic 3 Decision provenance (source, candidate/authority and unknown agreement/delegation without invented endorsement), live task-switch/delegation checks, automatic/error-recovery compaction and interactive checks, then Postgres/team and Codex verification. Remaining acceptance cases above still apply. Epic 1 is not complete.
+Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host and is committed. Revision 4 implements local source/author and source-time task association. Revision 5 adds the local Epic 3 reporting contract without invented endorsement. Next: independently correlated authority and authorized lifecycle resolution, live task-switch/delegation checks, automatic/error-recovery compaction and interactive checks, then Postgres/team and Codex verification. Remaining acceptance cases above still apply. Epic 1 is not complete.
 
 ## Revision 1 verification
 
@@ -330,3 +330,27 @@ Observed hook order for manual compaction on 2.1.330: `SessionStart(resume)`, `P
 Verification: focused integration selection passed **89 tests across 5 files**; MCP unit suite passed **374 tests across 33 files**. New fixtures cover distinct source/author Runs and author-preserving retry, queued pre A followed by delayed post after binding B, A → B → A, shared/unbound bindings, stale concurrent bind and retry, immutable Decision links and issue retrieval after pointer changes, and unknown legacy evidence. Full MCP integration passed **422 tests across 51 files** (localhost-enabled isolated fixtures); shared unit passed **463 tests across 31 files**. Shared, MCP and CLI typechecks and MCP build passed. Changed TypeScript Biome and `git diff --check` passed. The first sandbox run blocked HTTP listeners; all HTTP/telemetry fixtures passed with localhost enabled.
 
 Pending: live delegated child attribution, task-switch/recovery matrix on the pinned Claude host, automatic/error-recovery compaction and interactive sessions, Decision provenance, Postgres/team implementation and runtime validation, Codex parity, and store/read/sync upgrade/partial retry acceptance. Existing labelled deterministic fallback is preserved. An older pack or covered snapshot does not cover later evidence.
+
+
+## Revision 5 — minimum Decision provenance capture/read contract
+
+23 November 2026. This increment reuses the local SQLite Run event stream for an immutable `coodra__decision_provenance` intent, keyed to the existing Decision retry identity. No new store, migration, model call, worker or approval interaction is added. Structured writes explicitly reject team/Postgres rather than drop provenance; legacy calls retain their prior storage behavior there. Local provenance is not synchronized to cloud by this slice.
+
+`record_decision.provenance` optionally reports:
+
+- `selection`: `unknown`, `proposal`, `agent_choice` or `user_agreed`. Omitted provenance for a new local Decision records `unknown`; confidence is not authority.
+- `evidence`: bounded source references. A `run_event` reference supplies exact `runId`/`eventId`; the recorder checks a persisted privacy-processed v1 envelope in the same project and stores its digest, without copying content. A `conversation` reference supplies opaque `sessionId`/`messageId` and is explicitly unverified; no transcript fetch is implied.
+- `agreement`: existing `actorRef` and evidence references, required only when reporting `user_agreed`. The actor reference is caller-reported, not the authenticated recorder and not proof of who agreed. Do not ask the user for the same agreement again.
+- `delegation`: the reported scope and evidence for an `agent_choice`, when known. Its absence stays unknown. Capture permission, delegation and agreement are separate; capture permission remains unknown here rather than inferred from recording permission.
+
+The server stamps source Run/session independently from the transport-bound recorder. Provenance-aware Decision recording does not rebind the recorder transport to the source Run. Callers establish their own identity through `get_run_id`; two pull-attribution fixtures now use that explicit identity path rather than treating a source Decision write as recorder identity. Agreement and delegation are always marked **unverified**; validating an evidence reference proves identity, not semantic agreement. Caller-supplied verification fields are rejected. Policy denial still occurs before any provenance/Decision write; capture does not create grants or bypass native/action permissions.
+
+A digest binds the record to the stored description, rationale, alternatives, context, impact, confidence and reversibility. The first intent survives interruption before content insertion. Retrying cannot replace the original recorder or upgrade unknown/proposed authority by supplying new agreement. Existing impact-merge behavior remains; a changed scope/content digest returns `content_changed`, so the original agreement is not presented as applying to new content. This detects drift, not a complete version-history/editor implementation.
+
+Historical Decisions without provenance return `legacy_unknown` with their existing treatment preserved. They are neither automatically proposed nor assumed user-agreed. Malformed stored metadata is unavailable. `query_decisions`, `query_decisions_by_file` and `read_context_pack` expose the same provenance; SessionStart, prompt context and local policy-teaching text retain authority/verification qualifiers. Human web views and cloud consumers have not been migrated in this increment.
+
+The `record_decision` supersession path rejects a proposal's replacement edge and rejects replacing a Decision with reported user agreement because this capture contract cannot independently establish replacement authority. It leaves a visible `provenance_conflict` and permits recording contradictory evidence/proposals without the edge. Ordinary non-superseding permitted choices add no approval step. Existing legacy supersession validation/cycle handling remains. This is a narrow protection on this MCP path, not a complete authority resolver or a new universal ratification state; attributable authorized correction/supersession/withdrawal is Epic 3 work.
+
+Verification: **17 new local integration fixtures passed**, including agreement/delegation reports, unknowns, source/recorder separation across repeated calls, retry and interrupted intent, changed content/impact, historical treatment, missing/cross-project/raw references, source digest without content copies, metadata redaction before policy/audit, unsupported team writes, preventive denial, rejected spoofed verification, protected supersession, malformed provenance, query/pack/file readback and prompt qualifiers. MCP unit suite passed **374 tests across 33 files**; MCP typecheck and build passed. Final full MCP integration passed **439 tests across 52 files**, including the unchanged checkpoint regression matrix. Changed TypeScript Biome passed with three existing `noNonNullAssertion` warnings in file-query code; `git diff --check` passed. These are local fixtures, not live host or cloud verification.
+
+Remaining Epic 3 contract work: independently correlated agreement/permission evidence where observable, authorized replacement resolution, explicit content versions and reasons, correction/withdrawal, Work Pack specification reconciliation/history, web inspection, cloud synchronization and Postgres/team parity. No existing human endorsement was inferred and no historical records were rewritten. Remaining Epic 1 live task/delegation, compaction and compatibility acceptance cases are unchanged.

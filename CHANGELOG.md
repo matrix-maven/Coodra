@@ -17,6 +17,8 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Added
 
+- **Local Decision provenance reports (COOD-104 / Epic 3 minimum).** Preserve source/recorder identity, reported proposal/agreement/scoped delegation and exact content/evidence digests through retries and reads. Agreement remains explicitly unverified; legacy authority is unspecified. Proposals and unverified replacements cannot supersede reported user agreement through this MCP path. Local SQLite only; full authority/version lifecycle, web/cloud and live-host verification remain pending.
+
 - **Local checkpoint source/author and task attribution (COOD-104).** Transport-bound author metadata is separate from the source Run. `bind_work_pack` records explicit binding revisions; delayed evidence, checkpoint links and Decision retries preserve accepted source task membership. Missing binding/author history stays unknown. SQLite fixtures only; delegated-host and Postgres parity remain unverified.
 
 - **Experimental, unverified checkpoint coverage (COOD-104).** Server-issued evidence snapshots (`checkpoint_snapshots`, new migration), a `checkpoint_snapshot` tool, `save_context_pack` `meta.checkpoint` readback validation, and an opt-in `checkpoint: { "stop": "request" }` project setting that asks the agent for a checkpoint on Stop (bounded retries, explicit bypass) and surfaces interrupted capture at SessionStart. Off by default. Local solo SQLite only. A pinned live run on Claude Code 2.1.330 (`-p`, one model) observed Stop continuation, save/readback, interruption recovery, retry exhaustion and manual compaction; automatic compaction, interactive sessions and delegation are unverified.
