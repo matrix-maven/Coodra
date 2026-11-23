@@ -61,6 +61,27 @@ export function adaptClaudeCode(payload: ClaudeCodeHookPayload, options: AdaptCl
     rawAt: now().toISOString(),
   };
 
+  if (payload.hook_event_name === 'PostToolUse' || payload.hook_event_name === 'PostToolUseFailure') {
+    event.toolResult = payload.hook_event_name === 'PostToolUseFailure' ? payload.tool_error : payload.tool_response;
+    // PostToolUse may contain failure results too. Never turn a policy allow
+    // or a generic post event into proof that a mutation succeeded.
+    event.executionStatus = payload.hook_event_name === 'PostToolUseFailure' ? 'failed' : 'unknown';
+    const result = payload.tool_response;
+    if (result !== null && typeof result === 'object' && !Array.isArray(result)) {
+      const response = result as Record<string, unknown>;
+      if (response.is_error === true) event.executionStatus = 'failed';
+      else if (
+        event.executionStatus !== 'failed' &&
+        payload.tool_name === 'Write' &&
+        (response.type === 'create' || response.type === 'update') &&
+        typeof response.filePath === 'string'
+      ) {
+        event.executionStatus = 'succeeded';
+      }
+    }
+  }
+  if (payload.stop_hook_active !== undefined) event.stopHookActive = payload.stop_hook_active;
+
   if (payload.tool_use_id !== undefined) {
     (event as { turnId?: string }).turnId = payload.tool_use_id;
   }

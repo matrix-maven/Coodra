@@ -130,6 +130,10 @@ export interface ContextPackStore {
  * project/agentType/mode context to populate that table's NOT NULL
  * columns.
  */
+export type RunRecordResult =
+  | { readonly status: 'accepted'; readonly eventId: string }
+  | { readonly status: 'rejected'; readonly eventId: string; readonly reason: 'enqueue_failed' };
+
 export interface RunRecorder {
   record(args: {
     runId: string | null;
@@ -147,7 +151,9 @@ export interface RunRecorder {
     output?: unknown;
     decision?: 'allow' | 'deny' | 'ask';
     reason?: string | null;
-  }): Promise<void>;
+    evidence?: import('@coodra/shared').LifecycleEvidence;
+    // biome-ignore lint/suspicious/noConfusingVoidType: injected legacy recorders return Promise<void>; only real recorder acceptance is evidence
+  }): Promise<RunRecordResult | void>;
 }
 
 /**

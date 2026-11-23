@@ -1,3 +1,12 @@
+export {
+  type CapturedValue,
+  type CapturePolicy,
+  captureLifecycleEvidence,
+  capturePolicySchema,
+  captureValue,
+  type LifecycleEvidence,
+  lifecycleEvidenceSchema,
+} from './capture.js';
 export { type BaseEnv, baseEnvSchema, loadBaseEnv, parseEnv } from './config.js';
 export {
   COODRA_MCP_TOOL_NAMES,

@@ -49,6 +49,7 @@ export const COODRA_MCP_TOOL_NAMES = [
   'query_decisions',
   'query_decisions_by_file',
   'query_run_history',
+  'read_run_evidence',
   'query_run_diff',
   'list_recipes',
   'get_recipe',

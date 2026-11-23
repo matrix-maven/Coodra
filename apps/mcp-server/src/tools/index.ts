@@ -19,6 +19,7 @@ import { createQueryDecisionsByFileToolRegistration } from './query-decisions-by
 import { createQueryRunDiffToolRegistration } from './query-run-diff/manifest.js';
 import { createQueryRunHistoryToolRegistration } from './query-run-history/manifest.js';
 import { createReadContextPackToolRegistration } from './read-context-pack/manifest.js';
+import { createReadRunEvidenceToolRegistration } from './read-run-evidence/manifest.js';
 import { createRecordDecisionToolRegistration } from './record-decision/manifest.js';
 import { createSaveContextPackToolRegistration } from './save-context-pack/manifest.js';
 import { createSearchPacksNlToolRegistration } from './search-packs-nl/manifest.js';
@@ -78,6 +79,7 @@ export function registerAllTools(registry: ToolRegistry, deps: RegisterAllToolsD
   registry.register(createSearchPacksNlToolRegistration({ db: deps.db }));
   registry.register(createRecordDecisionToolRegistration({ db: deps.db }));
   registry.register(createQueryRunHistoryToolRegistration({ db: deps.db }));
+  registry.register(createReadRunEvidenceToolRegistration({ db: deps.db, mode: deps.mode }));
   registry.register(createCheckPolicyToolRegistration({ db: deps.db }));
   // Slice 4 (2026-05-03 audit): cross-session decisions read-path. Closes
   // the gap that record_decision wrote rows nothing in the 9-tool surface

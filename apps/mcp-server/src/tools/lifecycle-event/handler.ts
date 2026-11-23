@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   bumpRunBaselineGeneration,
   type DbHandle,
@@ -24,7 +25,7 @@ import {
   loadFeaturesIndexForSession,
 } from '@coodra/lifecycle';
 import { resolveAskOutcomeApproved } from '@coodra/policy';
-import { COODRA_MCP_TOOL_NAMES, createLogger, GRAPHIFY_MCP_TOOL_NAMES } from '@coodra/shared';
+import { COODRA_MCP_TOOL_NAMES, captureLifecycleEvidence, createLogger, GRAPHIFY_MCP_TOOL_NAMES } from '@coodra/shared';
 import {
   AntigravityHookPayloadSchema,
   adaptAntigravity,
@@ -43,7 +44,7 @@ import { readCoodraProjectConfig } from '@coodra/shared/project-config';
 import { renderWorkflowPolicyContext } from '@coodra/shared/workflow-policy';
 
 import type { IdempotencyKey } from '../../framework/idempotency.js';
-import type { ToolContext } from '../../framework/tool-context.js';
+import type { RunRecordResult, ToolContext } from '../../framework/tool-context.js';
 import { getActorIdentity } from '../../lib/actor-identity.js';
 import { selectDiversifiedRecentContextPacks } from '../../lib/context-pack.js';
 import { composeTeachingReason, findMotivatingDecisions, pathFromToolInput } from '../../lib/policy-teaching.js';
@@ -571,6 +572,10 @@ function parseAndAdapt(
 function compactHookPayload(rawPayload: Record<string, unknown>): Record<string, unknown> {
   const compacted: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rawPayload)) {
+    if (key === 'tool_response' && value !== undefined) {
+      compacted[key] = value;
+      continue;
+    }
     if (value === undefined || value === null || value === '') continue;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       const nested = compactHookPayload(value as Record<string, unknown>);
@@ -588,12 +593,13 @@ function eventRecordPhase(event: HookEvent): 'pre' | 'post' | 'mcp_call' {
   return 'mcp_call';
 }
 
-function idempotencyFor(event: HookEvent, hookEventName: string): IdempotencyKey {
-  const turnId = typeof event.turnId === 'string' && event.turnId.length > 0 ? event.turnId : 'no-turn';
+function idempotencyFor(event: HookEvent, hookEventName: string, requestId: string): IdempotencyKey {
+  const turnId = typeof event.turnId === 'string' && event.turnId.length > 0 ? event.turnId : requestId;
   const tool = event.toolName.length > 0 ? event.toolName : hookEventName;
+  const key = `lifecycle_event:${event.agentType}:${event.sessionId}:${hookEventName}:${tool}:${turnId}`;
   return {
     kind: 'mutating',
-    key: `lifecycle_event:${event.agentType}:${event.sessionId}:${hookEventName}:${tool}:${turnId}`.slice(0, 200),
+    key: key.length <= 200 ? key : `lifecycle_event:sha256:${createHash('sha256').update(key).digest('hex')}`,
   };
 }
 
@@ -1057,7 +1063,16 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       // COOD-61: kill switches short-circuit inside `check_policy`
       // (before rule evaluation) so the decision still flows through the
       // one audit path — see that handler for the Module 08b S2 contract.
-      const checkPolicy = createCheckPolicyHandler({ db: deps.db, killSwitchEvaluator });
+      const auditCapture = captureLifecycleEvidence(
+        event,
+        projectConfig?.root ?? event.cwd ?? '.',
+        projectConfig?.capture,
+      );
+      const checkPolicy = createCheckPolicyHandler({
+        db: deps.db,
+        killSwitchEvaluator,
+        auditInput: { value: auditCapture.input.value },
+      });
       const policy = await checkPolicy(
         {
           projectSlug,
@@ -1211,9 +1226,21 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       await markRunFailed(deps.db, runId, ctx.now());
     }
 
+    let capture: RunRecordResult | undefined;
     if (runId !== null && !isSelfCall) {
       const isSubagentEvent = hookEventName === 'SubagentStart' || hookEventName === 'SubagentStop';
-      await ctx.runRecorder.record({
+      const captured = captureLifecycleEvidence(
+        {
+          ...event,
+          toolInput:
+            hookEventName === 'SubagentStop' && event.lastAssistantMessage !== undefined
+              ? { lastAssistantMessage: event.lastAssistantMessage }
+              : event.toolInput,
+        },
+        projectConfig?.root ?? event.cwd ?? '.',
+        projectConfig?.capture,
+      );
+      const recorded = await ctx.runRecorder.record({
         runId,
         toolName:
           event.toolName.length > 0
@@ -1223,14 +1250,31 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
               : hookEventName,
         phase: eventRecordPhase(event),
         sessionId: event.sessionId,
-        idempotencyKey: idempotencyFor(event, hookEventName),
-        input:
-          hookEventName === 'SubagentStop' && event.lastAssistantMessage !== undefined
-            ? { lastAssistantMessage: event.lastAssistantMessage }
-            : (event.toolInput ?? {}),
+        idempotencyKey: idempotencyFor(event, hookEventName, ctx.requestId),
+        input: captured.input.value,
+        output: captured.output.value,
+        evidence: {
+          v: 1,
+          source: {
+            runId,
+            sessionId: event.sessionId,
+            agentType: event.agentType,
+            eventPhase: event.eventPhase,
+            toolUseId: event.turnId ?? null,
+            subagentId: event.subagentId ?? null,
+            subagentType: event.subagentType ?? null,
+            observedAt: event.rawAt,
+            workPackAssociation: 'unknown',
+          },
+          executionStatus: event.executionStatus ?? 'unknown',
+          inputState: captured.input.state,
+          outputState: captured.output.state,
+          exclusion: captured.exclusion,
+        },
         decision: permissionDecision,
         reason,
       });
+      if (recorded !== undefined) capture = recorded;
     }
 
     if (
@@ -1529,6 +1573,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       permissionDecision,
       reason,
       hookOutput,
+      ...(capture !== undefined ? { capture } : {}),
     };
   };
 }

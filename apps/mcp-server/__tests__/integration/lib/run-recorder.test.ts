@@ -177,6 +177,41 @@ describe('lib/run-recorder — insert happy paths', () => {
     };
     expect(rows.n).toBe(1);
   });
+
+  it('reports durable acceptance even if notifying the worker fails', async () => {
+    const r = createRunRecorder({
+      db: h.handle,
+      kick: () => {
+        throw new Error('fixture notification failure');
+      },
+    });
+    const result = await r.record({
+      runId: h.runId,
+      toolName: 'Write',
+      phase: 'post',
+      sessionId: 'sess_rr',
+      idempotencyKey: { kind: 'mutating', key: 'accepted-before-kick' },
+      input: {},
+    });
+    expect(result?.status).toBe('accepted');
+    await waitForInsert(h.handle);
+    expect(h.handle.raw.prepare('SELECT id FROM run_events WHERE id = ?').get(result?.eventId)).toBeDefined();
+  });
+
+  it('returns an explicit rejected result when durable enqueue fails', async () => {
+    const r = createRunRecorder({ db: h.handle });
+    // Close the isolated fixture DB; this cannot affect any installed runtime.
+    await h.close();
+    const result = await r.record({
+      runId: h.runId,
+      toolName: 'Write',
+      phase: 'post',
+      sessionId: 'sess_rr',
+      idempotencyKey: { kind: 'mutating', key: 'rejected-enqueue' },
+      input: {},
+    });
+    expect(result).toMatchObject({ status: 'rejected', reason: 'enqueue_failed' });
+  });
 });
 
 describe('schema — ON DELETE SET NULL cascade on run_events.run_id (migration 0002)', () => {

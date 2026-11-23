@@ -21,6 +21,13 @@ export const lifecycleEventOutputSchema = z
     permissionDecision: z.enum(['allow', 'ask', 'deny']),
     reason: z.string().min(1),
     hookOutput: hookOutputSchema,
+    capture: z
+      .union([
+        z.object({ status: z.literal('accepted'), eventId: z.string() }).strict(),
+        z.object({ status: z.literal('rejected'), eventId: z.string(), reason: z.literal('enqueue_failed') }).strict(),
+      ])
+      .optional()
+      .describe('Durable outbox acceptance, not destination persistence or checkpoint coverage.'),
   })
   .strict();
 

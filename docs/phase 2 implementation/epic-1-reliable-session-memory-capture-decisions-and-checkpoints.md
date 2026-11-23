@@ -1,0 +1,161 @@
+# Epic 1: Reliable session memory — capture, Decisions and checkpoints
+
+Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
+
+## Revision 1 — capture and evidence-read foundation, 23 November 2026
+
+Implemented locally on `codex/cood-104-session-checkpoints` after the first boundary below was presented. This is the independent capture/read prerequisite; **Stop checkpoint coordination, server-issued coverage snapshots, checkpoint saves/recovery and pinned live harness validation are not implemented by this increment.** No installed runtime was changed.
+
+- Claude Code `tool_response`, error results and `stop_hook_active` now have explicit normalized fields. Structured Write create/update results can report success; explicit errors report failure; arbitrary post events, shell output and policy allow remain unknown execution outcomes. This mapping is documentation/fixture-backed, not pinned live verification. [Claude Code hook reference](https://code.claude.com/docs/en/hooks), consulted 23 November 2026, documents that PostToolUse may include failed responses; do not assume the hook name proves success.
+- Native lifecycle inputs now pass through a bounded capture gate before the Run-event outbox. Results are omitted by default and require project opt-in. Known sensitive keys/token/credential patterns are redacted; private/external paths and configured tool/path exclusions omit input and output content. Invalid capture settings omit content. Native pre-tool policy evaluation still receives its original input, while its durable audit snapshot receives the gated input, so the second audit path does not bypass the tested exclusions.
+- New v1 evidence envelopes preserve source Run/session, native tool-use ID, observed child identity, receipt-time observation, execution uncertainty and omission/truncation states. Work Pack source-time membership is explicitly unknown; the current Run pointer is not copied into history. Decisions, binding-history stamping and cross-task retrieval transitions remain pending.
+- The real Run recorder returns durable outbox acceptance or explicit enqueue rejection. A failed worker kick cannot reverse acceptance. Existing injected recorders returning void remain compatible and do not acquire a false acceptance claim. Acceptance is not destination persistence; a paired sync enqueue can fail after local audit enqueue, so rejection means the full enqueue was not confirmed, not proof no local job exists.
+- Distinct missing-ID receipts no longer collapse into the same `no-turn` Run-event row. Stable native tool IDs still deduplicate. Overlength event keys are hashed instead of prefix-truncated; source native IDs remain in the envelope. Missing native IDs do not establish redelivery identity. Hashed legacy-style keys may be not-comparable in telemetry reconciliation; do not synthesize an operation match.
+- New local-solo `read_run_evidence` takes `projectSlug`, **`sourceRunId`**, optional exact `eventIds` and a bounded `limit`. It returns privacy-processed v1 evidence, queue pending/dead counts, missing IDs, omitted records and bounded-window limitations. Default 20/max 50 events, 16 KiB per returned input/result and 64 KiB total event content. It rejects project mismatch and unsupported team/storage modes, excludes legacy unreviewed payloads, and never advances checkpoint progress. The separate sourceRunId input avoids the generic registry's runId audit path attributing an author's read to the historical source Run.
+
+Project configuration, under `.coodra/config.json`:
+
+```json
+{
+  "capture": {
+    "toolResults": true,
+    "excludeTools": ["Bash"],
+    "excludePaths": ["private", "client-data"],
+    "maxBytes": 16384
+  }
+}
+```
+
+Only the `capture` portion is shown; preserve the existing project configuration. Results remain off when this field is absent. Excluded paths are lexical project-relative paths/prefixes, not glob patterns or a verified symlink/content-classification system. Pattern redaction is not a universal secret detector. The new gate covers native lifecycle evidence and its paired native policy audit snapshot; it does not retroactively sanitize old data or establish the final privacy contract for explicit Decision/Context Pack writes, arbitrary direct MCP calls, mirrors, diffs or team publication. The old hooks-bridge capture path is not migrated here. No real project config was enabled in this pass.
+
+Validation results and pending cases are recorded below. No Epic 1 completion claim, automatic Decision authority change or Codex checkpoint parity is implied.
+
+## Initial assessment on 23 November 2026 (before coding)
+
+Initial source assessment and first implementation boundary, preserved as the pre-change baseline. The six live checkpoint acceptance cases remain pending; Revision 1 above is the implementation delta.
+
+Requirements read: `docs/new design/phase-2-epics.md` (Epic 1), `phase-2-prd.md`, revision 6 of `engineering-governance-prd.md` (particularly §§6.4–6.7), `phase-2-architecture.md` (D1, task association and Epic 3 authority), and `jira-epic-index.md`. COOD-104 was read through Jira; `parent = COOD-104 ORDER BY key` returned no children, with pagination complete. No Jira issues or comments were written.
+
+Starting revision: `aa3333f`, branch `cood-124-neutral-telemetry-routing`. Created local branch `codex/cood-104-session-checkpoints` from that revision. It inherits the existing telemetry implementation; no Epic 1 commit is added to the telemetry branch. Existing `.gitignore` and Epic 2 reference modifications, and untracked `.agents/`, `.codegraph/`, `.codex/`, `.coodra/`, `docs/new design/` and `promo-video/` were preserved. Nothing was staged, committed, pushed or redeployed.
+
+CodeGraph was used before source discovery/reads. The repository has no root `AGENTS.md`; the supplied CodeGraph instructions apply. Project context was retrieved through the Coodra context skill and existing MCP reads. The returned Run used the MCP transport's session identity; this is not evidence of native desktop-hook association for this chat.
+
+## First implementation boundary
+
+Prove one local, pinned **Claude Code CLI Stop checkpoint**, using permitted fixture work and isolated project/COODRA_HOME. Pin the actual executable version, plugin version/revision, launch mode and configuration in the result before claiming support. No executable was found on this shell's PATH or at the two checked locations (`~/.local/bin/claude`, `/opt/homebrew/bin/claude`); no version was selected or live Claude session launched in this pass. Earlier Epic 2 validation on Claude Code 2.1.325 is historical telemetry evidence, not a checkpoint compatibility pin.
+
+The slice runs end to end:
+
+1. Capture a successful fixture Write/Edit, its available result/status and source identity through the existing adapter → lifecycle handler → privacy gate → durable Run-event outbox → canonical store. Keep execution result separate from policy permission. Failed and uncertain outcomes remain available evidence without being asserted as successful mutations. Initial automatic mutation detection is limited to proven tool results; arbitrary shell commands and commits are not classified from names alone. Explicit investigation checkpoints remain possible.
+2. At normal Stop, inspect meaningful **uncovered** evidence. Freeze a bounded, server-issued evidence snapshot. Return a supported continuation request promptly; never wait on inference inside a hook. Demonstrate whether the pinned host actually continues. A reason string or denial-shaped response alone is not enforcement evidence.
+3. The active harness authors the checkpoint. Test supported delegation separately; if unavailable, use an explicitly configured and tested main-agent fallback within the same authorized session. Do not assume a hook can launch a subagent. The author receives only the permitted snapshot, preserves missing results, findings, failed attempts, verification and unfinished work, and keeps candidate choices labelled.
+4. Save through `save_context_pack`, including a validated snapshot reference and distinct source/author identities. Read the exact persisted pack by ID, validate evidence membership and content identity, then acknowledge that snapshot. A pack's existence, Run completion, hook return, delivered instruction or HTTP 200 does not satisfy this step.
+5. New work during authoring, delayed accepted writes and late events remain uncovered. The next authorized session can find interrupted attempts and finish or explicitly bypass them. No authoring is promised after session exit.
+
+This is a feasibility/implementation slice across the existing capture/save/read seams, not a claim that all five Epic 1 story outcomes ship. Stop is turn completion; the slice must not close an active Run merely because it saved a checkpoint. Compaction is a separately observed case and cannot inherit a successful Stop result.
+
+## Source-inspected baseline and required changes (before Revision 1)
+
+Paths below are repository-relative. These are source observations, with the limited test evidence listed separately.
+
+| Seam | Existing behavior | Change needed for the slice |
+| --- | --- | --- |
+| `packages/shared/src/hooks/payloads/claude-code.ts`; `hooks/adapters/claude-code.ts`; `hooks/event.ts` | Payload parsing tolerates extra fields. Adapter maps Stop to `turn_end`, SessionEnd to `session_end`; normalized schema has input, selected errors and child-agent metadata but no general tool result. Adapter timestamps at adaptation time. | Prove actual fixture payloads; map allowed result/status and occurrence/source identity. Do not infer payload availability from permissive parsing or treat receipt time as source execution time. |
+| `apps/mcp-server/src/tools/lifecycle-event/handler.ts` | Resolves a Run through `get_run_id` using native session ID, agent type and verified project cwd. Records inputs and policy verdict/reason. Own Coodra/Graphify calls are suppressed. No semantic Stop coordinator was found. `idempotencyFor` uses `no-turn` when no tool ID exists. | Preserve source identity and legitimate repeated occurrences; avoid collapsing Stop attempts or missing-ID events. Keep capture/save work from recursively triggering capture while preserving sibling engineering activity. |
+| `apps/mcp-server/src/lib/run-recorder.ts` | Serializes `{input, output, decision, reason}` into `RunEventPayloadV1`, with run-scoped row ID. Enqueues via `scheduleAuditWriteWithSync`; catches/logs enqueue exceptions and resolves without an acceptance result. | Return inspectable durable acceptance/rejection. Privacy and byte/tool/path limits must run before serialization into pending jobs. Do not infer accepted evidence from a successful handler response. |
+| `packages/cli/src/lib/outbox/{types,dispatcher}.ts` | Existing audit worker/queues, retry/dead-letter contract and destination conflict handling; supports pre-resolved Run and session lookup. Run-event payload lacks explicit source-time Work Pack attribution. | Reuse this machinery, carrying source-time attribution in the accepted payload. Snapshot accounting must include pending/dead evidence and distinguish accepted from destination-persisted records. Prove crash/replay behavior; no production replay. |
+| `query-run-history/{schema,handler}.ts` | Returns Run metadata/title/status/issue/PR, not event inputs/results or diffs. `runId` is attribution-only. Title join still assumes one pack in its comment, despite multiple-pack storage. | Provide a bounded authorized evidence read surface; do not use this tool as a raw-output reader or as proof of an exact latest checkpoint. Scope any history-query correction separately unless required by recovery. |
+| `save-context-pack/schema.ts`; `lib/context-pack.ts` | Strict tool meta accepts decisionIds, affectedFiles, testStatus and openTodos. Store supports multiple packs, exact title/content retry matching and upgrading the most recent `bridge_auto` row. Retry matching does not compare meta. | Extend validated schemas/types and all read paths together. Snapshot/attempt identity must distinguish separate occurrences with identical prose. Do not attach a new coverage claim to an old content-only idempotent hit. Preserve ordinary save behavior. |
+| `save-context-pack/handler.ts` | Authenticates team writes; resolves project from Run; explicit primary/additional Work Pack links; a primary slug can rebind the Run. Calls `markRunCompleted` after every pack save. | Checkpoint save must preserve an active Run and source-work associations rather than rebinding from the author session. Make retries recover safely after partial link/ack failure. Keep normal explicit-save compatibility deliberate. |
+| `read-context-pack/handler.ts` | Exact pack-ID read exists; meta parser returns only its known fields. Run-ID lookup has no ordering and selects one pack. Attached Decisions are selected by Run, not exact checkpoint coverage. | Read by exact pack ID for validation. Round-trip coverage/provenance explicitly; do not treat all Run Decisions as covered or ordered/latest by default. |
+| `apps/sync-daemon/src/lib/dispatch.ts::syncContextPacks` | Copies content/source/meta/owner into Postgres using conflict-do-nothing on pack ID; inspected insert omits current Work Pack/kind/importance fields. | Adding JSON meta locally is insufficient proof of sync. Verify snapshot references, explicit links and source identity propagation. A previously synced bridge-auto row will not be updated by this insert; do not anchor immutable validated coverage to that mutable content without a content digest/version check. Team checkpoint parity remains unverified. |
+| `packages/lifecycle/src/finalize-run-on-session-end.ts`; `auto-context-pack.ts` | Awaited diff/bookkeeping; marks Run completed before fallback; SQLite digest skips if any pack already exists. Fallback is labelled `bridge_auto`. | Preserve the labelled deterministic floor. A prior explicit pack must not erase the fact that later evidence is uncovered. SessionEnd stays bounded and separate from semantic-checkpoint completion. |
+| Lifecycle PreCompact and `packages/db/src/runs-admin.ts` nudge contract | Handler requests one denial if Decisions exist and no pack exists, then records attempted nudge. Claude output shaping includes a PreCompact block-shaped response. | Observe actual host response independently of source comments. One coordinator must own Stop/compaction policy before enabling a replacement, avoiding competing nudges. Never require a successful summary to allow error-recovery compaction. |
+| `packages/shared/src/hooks/adapters/codex.ts` | Shared normalized phases and tool-ID precedence exist; general output is not passed through. Source supports more phases than some older schema comments describe. | Keep additive shared contracts backward-compatible. Codex telemetry/CLI results from Epic 2 do not establish desktop hooks, Stop continuation, delegation or checkpoint parity. |
+
+## Coverage contract to implement
+
+The exact schema is still to be selected after payload/Stop feasibility. Required invariants constrain that choice:
+
+- Server-issued snapshot identity binds project, source Run/session, explicit bounded evidence IDs/content fingerprints, exclusions/omissions and any predecessor checkpoint. An agent-supplied timestamp/cursor is not accepted as proof.
+- Freeze source Work Pack association and binding provenance per evidence item/range at acceptance, not outbox drain or summarizer-save time. Unknown legacy/unbound associations stay unknown. Preserve deliberate multi-task evidence or split the pack; never infer historical membership from the current Run pointer.
+- Inspect existing binding writes/event history before adding a history type. Source inspection of save-context-pack and link-run-to-issue shows mutable Run updates; it has not established complete durable binding history. Cross-task A → B → A, concurrent changes and late writes must be tested. Epic 4's current-pointer membership query transition must be coordinated before claiming end-to-end task isolation.
+- Snapshot validation distinguishes available evidence, deliberate omission, truncation, unavailable output, accepted pending writes and failed/dead capture. A snapshot may describe a partial observed window honestly; it must not mark pending/unknown evidence as covered.
+- Validate exact persisted pack ID, source, content digest and manifest before acknowledging progress. The existing bridge-auto upgrade means a pack ID alone is not an immutable content identity.
+- Retry identity binds source snapshot/attempt. A crash after pack persistence but before acknowledgement recovers the same save; a new occurrence with identical narrative is not that retry. Concurrent authors must not overwrite a newer acknowledgement.
+- Recompute uncovered membership using evidence identities, including late arrivals with old source timestamps. A high-water timestamp alone skips such arrivals. Retention must leave explicit gaps rather than imply complete coverage after evidence removal.
+- Record invocation and result separately: continuation requested/observed, delegation configured/observed/unavailable, fallback selected, save pending/failed/persisted, coverage validated/partial, explicit bypass/retry exhaustion. These names are conceptual states, not shipped fields.
+- Limit continuation retries per stable authoring attempt (candidate: initial request plus one retry); on exhaustion leave inspectable incomplete/bypassed state. Honor native recursion guards only after proving their payload/behavior. A new Stop event must not reset the retry budget indefinitely.
+
+Server validation establishes which permitted evidence was presented and referenced. It does not establish semantic completeness or that every fact was understood; Epic 5 owns those assessments.
+
+## Minimum Epic 3 provenance boundary
+
+`record_decision/schema.ts` currently carries description, rationale, optional alternatives/context/impact/confidence/reversibility, supersession IDs and Work Pack slugs. It has no structural proposal/agreement/delegation or source-version field. The handler deduplicates by Run plus description and stamps current Run Work Pack plus explicit extra links; retries can therefore add current-binding links to an existing Decision. This is insufficient for faithful checkpoint-discovered candidates and needs a safe transition rather than an assumption that existing links solve historical association.
+
+Before checkpoint candidates enter that path, coordinate a versioned minimum contract preserving:
+
+| Concept | Minimum evidence |
+| --- | --- |
+| Permission to record | Existing permission/preference and its scope/source, when actually available; unknown otherwise |
+| Choice status and maker | User-agreed, delegated agent choice, proposal/candidate or unknown, represented without implying endorsement |
+| Exact content | Stable Decision content version/digest to which agreement/delegation evidence applies |
+| Agreement/delegation | Attributable source reference/version and delegated scope; absent evidence remains absent |
+| Capture attribution | Source Run/session/agent and event references, separate author/recorder identity and source-time Work Pack links |
+
+The project workflow policy requires Decision logging; that requirement is not evidence that the user agreed to every captured choice. No dedicated scoped automatic-recording preference was established from the inspected project config and capture schemas. Preference discovery/integration remains pending; do not install a duplicate consent mechanism or infer that no existing preference exists anywhere.
+
+Until the structural contract is safely supported through record/read/sync, keep discovered choices labelled as candidates/proposals in the Context Pack. Preserve existing explicit user agreement without asking again. This boundary does not authorize governance UI, automatic ratification, scope changes, policy activation or Jira publication.
+
+## Acceptance evidence to collect
+
+All full checkpoint cases below remain **pending**, including invocation and result. Revision 1 has synthetic capture/read/privacy/failure tests only; those do not close this matrix. Use an isolated fixture, permitted payloads and exact DB/pack-ID readback. Preserve redacted evidence/version/configuration with each result; synthetic fixtures and live observations must be identified separately.
+
+| Case | Required observation |
+| --- | --- |
+| Meaningful work, normal Stop | Successful fixture action → accepted/destination-persisted evidence → observed continuation → supported delegation or configured main-agent fallback → exact persisted pack → validated manifest. Active Run stays active. |
+| No new meaningful work | Read-only/brief reply and repeated Stop do not create redundant requests/packs; explicit investigation capture still works. Capture-tool activity alone cannot self-trigger. |
+| Existing checkpoint, later work | Later mutation remains uncovered until a new snapshot is saved. Identical prose for a distinct snapshot does not reuse old coverage. |
+| Late/pending evidence | Delay a queued post-result; save another snapshot; deliver an older-source-time event afterwards. Both remain discoverably pending/uncovered, then can be covered without skipping or duplication. |
+| Failed save/unavailable delegation | Inject unavailable delegation, rejected enqueue, temporary save failure and retry exhaustion. Exercise configured fallback; bounded retries and failure/bypass stay inspectable, with no false coverage advance. |
+| Interruption/recovery | Interrupt before save, after DB save before acknowledgement, and without Stop/SessionEnd. Next authorized session finds source evidence and exact prior attempt; does not duplicate the saved pack or reattribute source work. No background inference. |
+| Compaction near limit | Observe manual and automatic/error-recovery behavior on the pinned host. Confirm unsupported response handling and full-context conditions safely allow compaction; no recursive or competing nudge. Stop success is not compaction proof. |
+| Task association and identity | A → B → A, delayed drain, shared artifact and unbound evidence preserve source membership. Child source and author identities stay distinct; unresolved parent linkage stays unknown. Coordinate retrieval membership checks with Epic 4. |
+| Privacy and scope | Excluded paths/tools and sensitive fixture fields never enter pending jobs, canonical storage, logs, mirrors, sync or author inputs. Byte bounds and unavailable/truncated results remain visible without leaking omitted content. Reject cross-project/Run snapshot references. |
+| Store/read/sync compatibility | Ordinary explicit packs and deterministic fallback remain usable; metadata survives exact-ID reads. Verify bridge-auto upgrade and partial sync/retry behavior separately. SQLite fixture success does not prove Postgres/team support. |
+
+## Baseline checks performed
+
+23 November 2026, existing code, before any Epic 1 runtime changes:
+
+| Command (from the named package directory) | Result |
+| --- | --- |
+| `packages/lifecycle`: `pnpm exec vitest run __tests__/unit/finalize-run-on-session-end.test.ts __tests__/unit/auto-context-pack.test.ts` | 13 tests passed, 2 files |
+| `apps/mcp-server`: `pnpm exec vitest run --config vitest.integration.config.ts __tests__/integration/lib/run-recorder.test.ts __tests__/integration/tools/save-context-pack.test.ts` | 28 tests passed, 2 files |
+
+Some lifecycle fixtures use the default packs root; the sandbox denied their mirror writes under `~/.coodra/packs`, and tests passed through the existing nonfatal filesystem-error path. These results verify the existing tested behavior, not a live installed runtime, new privacy gate, validated coverage, recovery or compaction. No production jobs were replayed and no other sessions were stopped.
+
+## Relationship to Epic 2
+
+Use `epic-2-capture-verification-telemetry-and-cost-evidence.md` for the telemetry implementation and the handoff for deployment observations. Neutral receiver endpoints and reported live Codex desktop-to-Run association do not prove native desktop hooks or checkpoint persistence. Unknown telemetry sessions stay unattributed. COOD-125's pre-upgrade stdio/dead-letter cause remains a supported hypothesis, not a proven root cause.
+
+COOD-117 consumes Epic 1 attempt/snapshot/persisted-result evidence for observability. This slice supplies that contract; it does not duplicate telemetry collection or build its dashboard. Native telemetry is supplementary and its absence must not block a permitted checkpoint. No new model service, vector store, unattended worker or production deployment is included.
+
+## Next implementation step
+
+Pin an available Claude Code executable/surface and run the isolated Stop/output/delegation/compaction feasibility matrix against Revision 1. Privacy-before-queue, durable acceptance and bounded exact-evidence reads now have fixture-backed implementations. Next, establish server-issued snapshot identity and checkpoint save/readback validation, preserve active Run lifecycle on checkpoint saves, then integrate the demonstrated Stop continuation/main-agent fallback. Add recovery, source-time bindings and the minimum Epic 3 Decision provenance contract within their owning outcome boundaries. Final payload/output mapping and continuation behavior follow the observed pinned-host result. Do not mark Epic 1 complete from the baseline tests, evidence-reader success or a saved recap.
+
+## Revision 1 verification
+
+23 November 2026, local source and isolated SQLite fixtures:
+
+| Check | Result |
+| --- | --- |
+| Shared unit suite (`packages/shared`: `pnpm exec vitest run`) | 463 passed, 31 files; includes 6 new capture tests |
+| MCP unit suite (`apps/mcp-server`: `pnpm exec vitest run`) | 373 passed, 33 files |
+| Related MCP integration selection (`--config vitest.integration.config.ts`, lifecycle-event, check-policy, lifecycle-evidence and run-recorder paths) | 107 passed, 17 files; includes 8 new lifecycle-evidence and 2 new recorder cases |
+| Evidence suite after final reader sourceRunId/attribution change | 8 passed |
+| Shared build; shared, MCP-server and CLI typechecks | Passed |
+| Changed TypeScript files Biome; `git diff --check` | Passed (ordinary void-return mock compatibility is intentional) |
+
+New fixtures cover structured/failed/missing/empty results; opt-in outputs; excluded paths/tools and invalid configuration; known secret redaction, Unicode byte/depth/array limits; source identity; queue acceptance versus destination readback; rejected enqueue; worker-kick failure; pending/dead evidence; project mismatch; unsupported team reads; exclusion of legacy raw data; exact-ID misses; independent Stop receipts; stable-ID redelivery and long-ID collisions. The reader does not log an author's read into the source Run. Existing lifecycle/compaction/session-finalizer regression tests passed, but their host behavior was not tested live. No production database or telemetry job replay was used.
