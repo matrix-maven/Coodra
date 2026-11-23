@@ -14,6 +14,17 @@ export const capturePolicySchema = z
   .strict();
 export type CapturePolicy = z.infer<typeof capturePolicySchema>;
 
+/** Explicit binding at source acceptance. Unknown historical membership is never backfilled. */
+export const workPackBindingSchema = z
+  .object({
+    association: z.enum(['bound', 'unbound', 'unknown']),
+    bindingId: z.string().nullable(),
+    revision: z.number().int().nonnegative(),
+    workPackIds: z.array(z.string()).max(10),
+  })
+  .strict();
+export type WorkPackBinding = z.infer<typeof workPackBindingSchema>;
+
 /** Checkpoint coordination is opt-in: `off` (default) never alters Stop behavior. */
 export const checkpointPolicySchema = z.object({ stop: z.enum(['off', 'request']).default('off') }).strict();
 export type CheckpointPolicy = z.infer<typeof checkpointPolicySchema>;
@@ -36,7 +47,8 @@ export const lifecycleEvidenceSchema = z
         subagentType: z.string().nullable(),
         observedAt: z.string().datetime(),
         // The current Run pointer cannot establish source-time membership.
-        workPackAssociation: z.literal('unknown'),
+        workPackAssociation: z.enum(['unknown', 'bound', 'unbound']),
+        workPackBinding: workPackBindingSchema.optional(),
       })
       .strict(),
     executionStatus: z.enum(['succeeded', 'failed', 'unknown']),

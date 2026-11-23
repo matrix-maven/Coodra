@@ -1,8 +1,8 @@
 import { type DbHandle, postgresSchema, sqliteSchema } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
 import { asc, eq } from 'drizzle-orm';
-
 import type { ToolContext } from '../../framework/tool-context.js';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
 import {
   READ_CONTEXT_PACK_DEFAULT_DECISIONS_LIMIT,
   READ_CONTEXT_PACK_MAX_CONTENT_BYTES,
@@ -195,7 +195,12 @@ function safeJsonParseMeta(raw: string | null) {
     }
     const cp = m.checkpoint as Record<string, unknown> | undefined;
     if (cp !== undefined && cp !== null && typeof cp.snapshotId === 'string' && typeof cp.evidenceDigest === 'string') {
-      result.checkpoint = { snapshotId: cp.snapshotId, evidenceDigest: cp.evidenceDigest };
+      const author = checkpointAuthorSchema.safeParse(cp.author);
+      result.checkpoint = {
+        snapshotId: cp.snapshotId,
+        evidenceDigest: cp.evidenceDigest,
+        ...(author.success ? { author: author.data } : {}),
+      };
     }
     return result;
   } catch {

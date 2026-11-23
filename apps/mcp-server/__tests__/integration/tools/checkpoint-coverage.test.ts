@@ -12,9 +12,13 @@ import {
 import { createContextPackStore } from '../../../src/lib/context-pack.js';
 import { createDbClient } from '../../../src/lib/db.js';
 import { createRunRecorder } from '../../../src/lib/run-recorder.js';
+import { createBindWorkPackToolRegistration } from '../../../src/tools/bind-work-pack/manifest.js';
 import { createCheckpointSnapshotToolRegistration } from '../../../src/tools/checkpoint-snapshot/manifest.js';
+import { createGetRunIdToolRegistration } from '../../../src/tools/get-run-id/manifest.js';
 import { createLifecycleEventToolRegistration } from '../../../src/tools/lifecycle-event/manifest.js';
+import { createQueryDecisionsToolRegistration } from '../../../src/tools/query-decisions/manifest.js';
 import { createReadContextPackToolRegistration } from '../../../src/tools/read-context-pack/manifest.js';
+import { createRecordDecisionToolRegistration } from '../../../src/tools/record-decision/manifest.js';
 import { createSaveContextPackToolRegistration } from '../../../src/tools/save-context-pack/manifest.js';
 import { makeFakeDeps } from '../../helpers/fake-deps.js';
 import { drainOutbox } from '../_helpers/drain-outbox.js';
@@ -63,6 +67,26 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
     (db.raw.prepare('SELECT status FROM runs WHERE id = ?').get(runId) as { status: string }).status;
 
   const checkpointConfig: unknown = { stop: 'request' };
+  function seedPack(slug: string) {
+    const source = db.raw.prepare('SELECT project_id FROM runs WHERE id = ?').get(runId) as { project_id: string };
+    const id = `wp_${slug}`;
+    db.raw
+      .prepare(`INSERT INTO work_packs (id, project_id, slug, title, pack_type, status,
+      spec_markdown, implementation_markdown, sync_markdown, metadata_json) VALUES (?, ?, ?, ?, 'task', 'draft', '', '', '', '{}')`)
+      .run(id, source.project_id, slug, slug);
+    return id;
+  }
+  async function bind(slug: string | null, extra = {}) {
+    const status = await call('bind_work_pack', { runId, action: 'status' });
+    return call('bind_work_pack', {
+      runId,
+      action: 'bind',
+      workPackSlug: slug,
+      expectedBindingId: status.current.bindingId,
+      reason: 'Fixture explicit task switch',
+      ...extra,
+    });
+  }
   beforeEach(async () => {
     const client = createDbClient({ mode: 'solo', sqlite: { path: ':memory:', skipPragmas: true } });
     const handle = client.asInternalHandle();
@@ -82,12 +106,162 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
     registry.register(createCheckpointSnapshotToolRegistration({ db, mode: 'solo' }));
     registry.register(createSaveContextPackToolRegistration({ db }));
     registry.register(createReadContextPackToolRegistration({ db }));
+    registry.register(createBindWorkPackToolRegistration({ db, mode: 'solo' }));
+    registry.register(createGetRunIdToolRegistration({ db, mode: 'solo' }));
+    registry.register(createRecordDecisionToolRegistration({ db }));
+    registry.register(createQueryDecisionsToolRegistration({ db }));
     runId = String((await fire('SessionStart')).runId);
     await drainOutbox(db);
   });
   afterEach(async () => {
     await close();
     await rm(cwd, { recursive: true, force: true });
+  });
+
+  describe('source and author attribution', () => {
+    it('records the bound author Run separately and a retry cannot replace the original author', async () => {
+      await write('author-source');
+      await drainOutbox(db);
+      const issued = await snapshot('issue');
+      const author = await call('get_run_id', {
+        projectSlug: slug,
+        agentSessionId: 'author-native',
+        agentType: 'codex',
+      });
+      expect(author.runId).not.toBe(runId);
+      const saved = await save('Authored from another Run', issued.saveWith.checkpoint);
+      expect(saved.checkpoint.author.runId).toBe(author.runId);
+      const row = db.raw
+        .prepare('SELECT source_run_id, author_run_id FROM checkpoint_snapshots WHERE id = ?')
+        .get(issued.snapshot.snapshotId) as { source_run_id: string; author_run_id: string };
+      expect(row).toEqual({ source_run_id: runId, author_run_id: author.runId });
+      const again = await registry.handleCall(
+        'save_context_pack',
+        { runId, title: 'Checkpoint', content: 'Authored from another Run', meta: issued.saveWith },
+        'different-author',
+      );
+      expect((again.structuredContent as Out).checkpoint.author.runId).toBe(author.runId);
+      const next = await save('Another checkpoint', undefined, 'ordinary-after-recovery');
+      expect(next.ok).toBe(true);
+      const pack = await call('read_context_pack', { packId: saved.contextPackId });
+      expect(pack.meta.checkpoint.author.runId).toBe(author.runId);
+    });
+
+    it('inherits the accepted pre-tool binding across a delayed queue drain and later task switch', async () => {
+      const a = seedPack('a');
+      const b = seedPack('b');
+      expect((await bind('a')).binding.workPackIds).toEqual([a]);
+      await fire('PreToolUse', { tool_name: 'Write', tool_use_id: 'delayed-a', tool_input: { file_path: 'a.ts' } });
+      await bind('b');
+      await write('delayed-a');
+      await drainOutbox(db);
+      const issued = await snapshot('issue');
+      const post = issued.snapshot.evidence.find((item: Out) => item.execution === 'succeeded');
+      expect(post.workPackBinding.workPackIds).toEqual([a]);
+      const saved = await call('save_context_pack', {
+        runId,
+        title: 'A evidence',
+        content: 'A work after B became current',
+        meta: issued.saveWith,
+        workPackSlug: 'b',
+        alsoLinkWorkPackSlugs: ['b'],
+      });
+      expect(saved.checkpoint.covered).toBe(true);
+      expect(
+        (db.raw.prepare('SELECT work_pack_id FROM runs WHERE id = ?').get(runId) as { work_pack_id: string })
+          .work_pack_id,
+      ).toBe(b);
+      const links = db.raw
+        .prepare('SELECT work_pack_id FROM work_pack_context_pack_links WHERE context_pack_id = ?')
+        .all(saved.contextPackId) as { work_pack_id: string }[];
+      expect(links.map((link) => link.work_pack_id)).toEqual([a]);
+    });
+
+    it('preserves A -> B -> A, shared and explicitly unbound evidence without using the latest pointer', async () => {
+      const a = seedPack('a');
+      const b = seedPack('b');
+      const expected: Record<string, string[]> = { a1: [a], b1: [b], a2: [a], shared: [a, b], unbound: [] };
+      for (const [id, task, extra] of [
+        ['a1', 'a', {}],
+        ['b1', 'b', {}],
+        ['a2', 'a', {}],
+        ['shared', 'a', { alsoWorkPackSlugs: ['b'] }],
+        ['unbound', null, {}],
+      ] as const) {
+        await bind(task, extra);
+        await fire('PreToolUse', { tool_name: 'Write', tool_use_id: id, tool_input: { file_path: 'a.ts' } });
+        await write(id);
+        await drainOutbox(db);
+      }
+      for (const [id, ids] of Object.entries(expected)) {
+        const row = db.raw
+          .prepare(
+            "SELECT tool_input FROM run_events WHERE run_id = ? AND phase = 'post' AND json_extract(tool_input, '$.evidence.source.toolUseId') = ?",
+          )
+          .get(runId, id) as { tool_input: string };
+        const binding = JSON.parse(row.tool_input).evidence.source.workPackBinding;
+        expect(binding.workPackIds).toEqual(ids);
+        expect(binding.association).toBe(ids.length === 0 ? 'unbound' : 'bound');
+      }
+    });
+
+    it('rejects a concurrent stale binding and an old retry cannot rebind the current task', async () => {
+      const a = seedPack('a');
+      const b = seedPack('b');
+      const firstInput = { runId, action: 'bind', workPackSlug: 'a', expectedBindingId: null, reason: 'first' };
+      await call('bind_work_pack', firstInput);
+      const stale = await call('bind_work_pack', { ...firstInput, workPackSlug: 'b' });
+      expect(stale.error).toBe('binding_conflict');
+      await bind('b');
+      const retry = await call('bind_work_pack', firstInput);
+      expect(retry.replayed).toBe(true);
+      expect(retry.binding.workPackIds).toEqual([a]);
+      expect(retry.current.workPackIds).toEqual([b]);
+    });
+
+    it('freezes Decision links across retry and task-scoped queries cannot borrow Run membership', async () => {
+      const a = seedPack('a');
+      const b = seedPack('b');
+      await bind('a');
+      const choice = { runId, description: 'Fixture choice on A', rationale: 'Fixture rationale' };
+      const first = await call('record_decision', choice);
+      await bind('b');
+      await call('record_decision', choice);
+      const second = await call('record_decision', { ...choice, description: 'Fixture choice on B' });
+      const onA = await call('query_decisions', { projectSlug: slug, workPackId: a });
+      const onB = await call('query_decisions', { projectSlug: slug, workPackId: b });
+      expect(onA.decisions.map((row: Out) => row.id)).toEqual([first.decisionId]);
+      expect(onB.decisions.map((row: Out) => row.id)).toEqual([second.decisionId]);
+      expect(onB.associationScope).toBe('explicit_artifact_links');
+      const source = db.raw.prepare('SELECT project_id FROM runs WHERE id = ?').get(runId) as { project_id: string };
+      db.raw
+        .prepare(`INSERT INTO external_work_items (id, project_id, provider, external_key, issue_type, title, status)
+        VALUES ('jira-a', ?, 'atlassian', 'PROJ-412', 'Task', 'A', 'Open')`)
+        .run(source.project_id);
+      db.raw
+        .prepare(
+          "INSERT INTO work_pack_external_links (id, work_pack_id, external_work_item_id) VALUES ('link-a', ?, 'jira-a')",
+        )
+        .run(a);
+      db.raw.prepare("UPDATE runs SET issue_ref = 'PROJ-999' WHERE id = ?").run(runId);
+      const forIssue = await call('query_decisions', { projectSlug: slug, issueRef: 'proj-412' });
+      expect(forIssue.decisions.map((row: Out) => row.id)).toEqual([first.decisionId]);
+    });
+
+    it('keeps unbound/legacy source membership unknown even if a current pointer exists', async () => {
+      const a = seedPack('a');
+      db.raw.prepare('UPDATE runs SET work_pack_id = ? WHERE id = ?').run(a, runId);
+      await write('legacy-without-pre');
+      await drainOutbox(db);
+      const issued = await snapshot('issue');
+      expect(issued.snapshot.evidence[0].workPackBinding.association).toBe('unknown');
+      const saved = await save('Unknown historical membership', issued.saveWith.checkpoint);
+      expect(
+        db.raw
+          .prepare('SELECT id FROM work_pack_context_pack_links WHERE context_pack_id = ?')
+          .all(saved.contextPackId),
+      ).toEqual([]);
+    });
   });
 
   it('covers exactly the frozen evidence, keeps the Run active, and round-trips the manifest by exact pack id', async () => {
@@ -101,7 +275,9 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
     expect(saved.checkpoint).toMatchObject({ covered: true, coveredEvents: 1 });
     expect(runStatus()).toBe('in_progress');
     const read = await call('read_context_pack', { packId: saved.contextPackId });
-    expect(read.meta.checkpoint).toEqual(issued.saveWith.checkpoint);
+    expect(read.meta.checkpoint).toMatchObject(issued.saveWith.checkpoint);
+    expect(read.meta.checkpoint.author.runId).toBeNull();
+    expect(read.meta.checkpoint.author.transportSessionId).toBe('author-session');
     expect((await snapshot('status')).uncoveredCount).toBe(0);
     expect((await snapshot('issue')).error).toBe('nothing_uncovered');
   });

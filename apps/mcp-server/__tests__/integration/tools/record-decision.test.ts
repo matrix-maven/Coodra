@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
-
 import { migrateSqlite, type SqliteHandle, sqliteSchema } from '@coodra/db';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-
 import type { ContextDeps } from '../../../src/framework/tool-context.js';
 import { ToolRegistry } from '../../../src/framework/tool-registry.js';
 import { createDbClient } from '../../../src/lib/db.js';
+import { bindWorkPacks } from '../../../src/lib/work-pack-binding.js';
 import { createRecordDecisionToolRegistration } from '../../../src/tools/record-decision/manifest.js';
 import type { RecordDecisionOutput } from '../../../src/tools/record-decision/schema.js';
 import { makeFakeDeps } from '../../helpers/fake-deps.js';
@@ -363,9 +362,16 @@ describe('record_decision — work_pack_decision_links', () => {
     await h.close();
   });
 
-  it("auto-links to the run's current Work Pack (runs.work_pack_id) with no workPackSlugs passed", async () => {
+  it('links to the explicit source binding with no additional workPackSlugs', async () => {
     seedWorkPack(h, 'wp_1', 'pack-1');
-    h.handle.raw.prepare('UPDATE runs SET work_pack_id = ? WHERE id = ?').run('wp_1', h.runId);
+    bindWorkPacks(h.handle, {
+      runId: h.runId,
+      workPackIds: ['wp_1'],
+      actionKey: 'fixture-binding',
+      reason: 'Explicit fixture binding',
+      actorSessionId: 'sess_rd',
+      now: new Date('2026-11-23T00:00:00Z'),
+    });
 
     const registry = buildRegistry(h);
     const out = unwrap(
@@ -388,7 +394,14 @@ describe('record_decision — work_pack_decision_links', () => {
   it("workPackSlugs additively links to a second, related pack alongside the run's own pack", async () => {
     seedWorkPack(h, 'wp_1', 'pack-1');
     seedWorkPack(h, 'wp_2', 'pack-2');
-    h.handle.raw.prepare('UPDATE runs SET work_pack_id = ? WHERE id = ?').run('wp_1', h.runId);
+    bindWorkPacks(h.handle, {
+      runId: h.runId,
+      workPackIds: ['wp_1'],
+      actionKey: 'fixture-binding',
+      reason: 'Explicit fixture binding',
+      actorSessionId: 'sess_rd',
+      now: new Date('2026-11-23T00:00:00Z'),
+    });
 
     const registry = buildRegistry(h);
     const out = unwrap(

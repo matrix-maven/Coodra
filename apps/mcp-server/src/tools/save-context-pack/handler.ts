@@ -13,8 +13,10 @@ import { and, eq } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
 import { requireActorIdentityForTeamMode } from '../../lib/actor-identity.js';
 import { acknowledgeSnapshot, readSnapshot } from '../../lib/checkpoint.js';
+import { type CheckpointAuthor, resolveCheckpointAuthor } from '../../lib/checkpoint-author.js';
 import type { ContextPackWriteResult } from '../../lib/context-pack.js';
 import { touchWorkPackActivity } from '../../lib/context-pack.js';
+import { bindWorkPacks, readWorkPackBinding } from '../../lib/work-pack-binding.js';
 import type { SaveContextPackInput, SaveContextPackOutput } from './schema.js';
 
 /**
@@ -182,7 +184,7 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
       };
     }
     const actor = auth.actor;
-    const workPackId =
+    let workPackId =
       input.workPackSlug !== undefined ? await selectWorkPackIdBySlug(deps.db, projectId, input.workPackSlug) : null;
     if (input.workPackSlug !== undefined && workPackId === null) {
       handlerLogger.info(
@@ -221,7 +223,11 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
         'save_context_pack: meta.decisionIds contained ids that resolve to no decision; saving anyway',
       );
     }
-    const resolvedMeta =
+    let resolvedMeta:
+      | (Omit<NonNullable<SaveContextPackInput['meta']>, 'checkpoint'> & {
+          checkpoint?: { snapshotId: string; evidenceDigest: string; author?: CheckpointAuthor } | undefined;
+        })
+      | undefined =
       input.meta === undefined
         ? undefined
         : decisionIdResolution === null
@@ -230,6 +236,35 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
               ...input.meta,
               decisionIds: (input.meta.decisionIds ?? []).map((id) => decisionIdResolution.resolved.get(id) ?? id),
             };
+
+    const sourceWorkPackIds = new Set<string>();
+    if (resolvedMeta?.checkpoint !== undefined) {
+      const citation = { ...resolvedMeta.checkpoint, author: await resolveCheckpointAuthor(deps.db, ctx, projectId) };
+      resolvedMeta = { ...resolvedMeta, checkpoint: citation };
+      const sourceSnapshot = deps.db.kind === 'sqlite' ? readSnapshot(deps.db, citation.snapshotId) : null;
+      if (
+        sourceSnapshot?.sourceRunId === input.runId &&
+        sourceSnapshot.projectId === projectId &&
+        sourceSnapshot.evidenceDigest === citation.evidenceDigest
+      ) {
+        for (const item of sourceSnapshot.evidence) {
+          if (item.workPackBinding?.association === 'bound')
+            for (const id of item.workPackBinding.workPackIds) {
+              const pack =
+                deps.db.kind === 'sqlite'
+                  ? deps.db.raw.prepare('SELECT id FROM work_packs WHERE id = ? AND project_id = ?').get(id, projectId)
+                  : undefined;
+              if (pack !== undefined) sourceWorkPackIds.add(id);
+            }
+        }
+      }
+      // Checkpoints use frozen source associations. A caller's current task cannot rebind the source.
+      if (workPackId !== null && !sourceWorkPackIds.has(workPackId))
+        warnings.push(
+          'Checkpoint workPackSlug is not in the frozen source evidence; no new source association was added.',
+        );
+      workPackId = sourceWorkPackIds.size === 1 ? ([...sourceWorkPackIds][0] ?? null) : null;
+    }
 
     const written = (await ctx.contextPack.write(
       {
@@ -248,18 +283,51 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
       },
     )) as ContextPackWriteResult;
 
-    if (workPackId !== null) {
-      await linkRunToWorkPack(deps.db, input.runId, workPackId);
+    if (resolvedMeta?.checkpoint !== undefined && deps.db.kind === 'sqlite') {
+      const persisted = deps.db.raw.prepare('SELECT meta FROM context_packs WHERE id = ?').get(written.id) as
+        | { meta: string | null }
+        | undefined;
+      let matches = false;
+      try {
+        const citation = JSON.parse(persisted?.meta ?? '{}').checkpoint;
+        matches =
+          citation?.snapshotId === resolvedMeta.checkpoint.snapshotId &&
+          citation?.evidenceDigest === resolvedMeta.checkpoint.evidenceDigest;
+      } catch {
+        /* missing persisted citation is not coverage */
+      }
+      if (!matches) {
+        sourceWorkPackIds.clear();
+        workPackId = null;
+      }
+    }
+
+    if (workPackId !== null && resolvedMeta?.checkpoint === undefined) {
+      if (deps.db.kind === 'sqlite') {
+        const current = readWorkPackBinding(deps.db, input.runId);
+        const binding = bindWorkPacks(deps.db, {
+          runId: input.runId,
+          workPackIds:
+            current.association === 'bound' && current.workPackIds[0] === workPackId
+              ? current.workPackIds
+              : [workPackId],
+          actionKey: `save_context_pack:${written.id}`,
+          reason: 'Explicit workPackSlug on save_context_pack',
+          actorSessionId: ctx.sessionId,
+          now: ctx.now(),
+        });
+        if (!binding.ok) warnings.push(`Context Pack saved; Run task binding failed: ${binding.error}.`);
+      } else await linkRunToWorkPack(deps.db, input.runId, workPackId);
     }
 
     // coodra-work redesign, round 2 — many-to-many link(s) for the saved
     // Context Pack, additive to the primary workPackSlug binding above.
-    const workPackIdsToLink = new Set<string>();
+    const workPackIdsToLink = new Set<string>(sourceWorkPackIds);
     if (workPackId !== null) workPackIdsToLink.add(workPackId);
     if (input.alsoLinkWorkPackSlugs !== undefined) {
       for (const slug of input.alsoLinkWorkPackSlugs) {
         const resolved = await selectWorkPackIdBySlug(deps.db, projectId, slug);
-        if (resolved !== null) {
+        if (resolved !== null && (resolvedMeta?.checkpoint === undefined || sourceWorkPackIds.has(resolved))) {
           workPackIdsToLink.add(resolved);
         } else {
           handlerLogger.info(
@@ -315,13 +383,14 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
         } else {
           const acknowledged = acknowledgeSnapshot(
             deps.db,
-            { snapshotId: snapshot.id, contextPackId: written.id, authorRunId: input.runId },
+            { snapshotId: snapshot.id, contextPackId: written.id },
             ctx.now(),
           );
           checkpoint = acknowledged.ok
             ? {
                 snapshotId: snapshot.id,
                 covered: true,
+                author: acknowledged.snapshot.author,
                 coveredEvents: acknowledged.snapshot.evidence.length,
                 packContentDigest: acknowledged.packContentDigest,
               }

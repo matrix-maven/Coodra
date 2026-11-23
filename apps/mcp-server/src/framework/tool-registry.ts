@@ -414,6 +414,7 @@ export class ToolRegistry {
     }
 
     const perCall: PerCallContext = {
+      boundRunId: this.runBinding.resolve(sessionId),
       toolName: name,
       sessionId,
       requestId: requestId ?? this.mintRequestId(),
@@ -523,7 +524,8 @@ export class ToolRegistry {
       typeof input === 'object' && input !== null && 'runId' in input
         ? (input as { runId?: unknown }).runId
         : undefined;
-    if (typeof inputRunId === 'string' && inputRunId.length > 0) {
+    // bind_work_pack already writes its redacted, transactional history; do not duplicate raw reasons.
+    if (typeof inputRunId === 'string' && inputRunId.length > 0 && name !== 'bind_work_pack') {
       void this.deps.runRecorder
         .record({
           runId: inputRunId,

@@ -83,7 +83,8 @@ describe('boot — COODRA_MODE=team with no override knob (finding §8.3 closed)
     //   here stays invisible until `dist/` is rebuilt. wiki_ask landed
     //   without the count being updated and went unnoticed for exactly
     //   that reason (found while building COOD-81).
-    expect(tools.length).toBe(28);
+    // COOD-104 source-time attribution adds bind_work_pack.
+    expect(tools.length).toBe(29);
   });
 
   it('tool runs end-to-end against sqlite — DB read path executed (proves no Postgres connection attempted)', async () => {

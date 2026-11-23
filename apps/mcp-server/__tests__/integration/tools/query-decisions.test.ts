@@ -425,12 +425,17 @@ describe('query_decisions — workPackId filter spans multiple runs', () => {
   });
 
   it('returns decisions from every run tied to the same workPackId, excludes other packs and unlinked runs', async () => {
+    seedWorkPack(h, 'wp_1', h.projectA, 'pack-1');
+    seedWorkPack(h, 'wp_2', h.projectA, 'pack-2');
     seedRun(h, 'run_session_1', h.projectA, { workPackId: 'wp_1' });
     seedRun(h, 'run_session_2', h.projectA, { workPackId: 'wp_1' });
     seedRun(h, 'run_other_pack', h.projectA, { workPackId: 'wp_2' });
     seedRun(h, 'run_unlinked', h.projectA);
     seedDecision(h, 'dec_s1', 'run_session_1', 'first session decision', 'r', null, 1000);
     seedDecision(h, 'dec_s2', 'run_session_2', 'second session decision', 'r', null, 2000);
+    seedDecisionWorkPackLink(h, 'explicit-s1', 'wp_1', 'dec_s1');
+    seedDecisionWorkPackLink(h, 'explicit-s2', 'wp_1', 'dec_s2');
+    seedDecision(h, 'dec_unverified', 'run_session_1', 'Legacy pointer is not membership', 'r', null, 2500);
     seedDecision(h, 'dec_other', 'run_other_pack', 'other pack decision', 'r', null, 3000);
     seedDecision(h, 'dec_unlinked', 'run_unlinked', 'unlinked decision', 'r', null, 4000);
 
@@ -457,7 +462,7 @@ describe('query_decisions — issueRef filter', () => {
     await h.close();
   });
 
-  it('returns only decisions whose run is bound to the given issueRef, case-insensitively', async () => {
+  it('does not infer historical issue membership from a mutable Run pointer', async () => {
     seedRun(h, 'run_bound', h.projectA, { issueRef: 'PROJ-412' });
     seedRun(h, 'run_other', h.projectA, { issueRef: 'PROJ-999' });
     seedDecision(h, 'dec_bound', 'run_bound', 'bound decision', 'r', null, 1000);
@@ -469,7 +474,7 @@ describe('query_decisions — issueRef filter', () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    expect(out.decisions.map((d) => d.id)).toEqual(['dec_bound']);
+    expect(out.decisions).toEqual([]);
   });
 });
 
@@ -685,6 +690,7 @@ describe('query_decisions — includeRelated pulls decisions from related packs'
     seedWorkPackRelationship(h, 'rel_1', h.projectA, 'wp_1', 'wp_2');
     seedRun(h, 'run_pack1', h.projectA, { workPackId: 'wp_1' });
     seedDecision(h, 'dec_pack1', 'run_pack1', 'remove UserPromptSubmit Jira phrase detection', 'r', null, 1000);
+    seedDecisionWorkPackLink(h, 'explicit-related', 'wp_1', 'dec_pack1');
 
     const registry = buildRegistry(h);
 

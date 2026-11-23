@@ -57,6 +57,17 @@ describe('run binding — attribution sources', () => {
 });
 
 describe('run binding — what must never bind', () => {
+  it('checkpoint saves retain the caller binding instead of adopting the historical source Run', () => {
+    const reg = createRunBindingRegistry();
+    reg.observe({ sessionId: 'author', toolName: 'get_run_id', input: {}, output: { ok: true, runId: RUN } });
+    reg.observe({
+      sessionId: 'author',
+      toolName: 'save_context_pack',
+      input: { runId: 'historical-source', meta: { checkpoint: { snapshotId: 's', evidenceDigest: 'd' } } },
+      output: { ok: true, contextPackId: 'cp' },
+    });
+    expect(reg.resolve('author')).toBe(RUN);
+  });
   it('ignores query_decisions, where runId is a retrieval filter', () => {
     const reg = createRunBindingRegistry();
     // An agent searching ANOTHER run's decisions. Binding here would

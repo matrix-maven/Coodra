@@ -63,28 +63,18 @@ export const queryDecisionsInputSchema = z
       .max(64)
       .optional()
       .describe(
-        'Optional filter to decisions whose run is bound to this tracker issue key (e.g. PROJ-412), case-insensitive.',
+        'Optional filter through explicit Decision-to-Work-Pack external-reference links, case-insensitive. Current Run issue pointers do not establish historical membership.',
       ),
-    // coodra-work redesign (2026-08-03). runs.workPackId already existed
-    // (Work Pack foundation); this filter spans every run tied to a Work
-    // Pack, not just one — needed because a pack can be worked across
-    // multiple resumed sessions/runs, so a single issueRef/runId filter
-    // would miss decisions recorded in earlier runs of the same pack.
-    // Primary filter for the sync-back flow: gather everything recorded
-    // against a Work Pack before composing a write-back comment.
+    // Historical membership uses explicit artifact links across Runs.
     workPackId: z
       .string()
       .min(1)
       .max(256)
       .optional()
-      .describe('Optional filter to decisions whose run belongs to this Work Pack, across every run tied to it.'),
-    // coodra-work redesign, round 2. Matches decisions linked to workPackId
-    // either via the run they belong to OR the direct many-to-many
-    // work_pack_decision_links tag (set by record_decision's workPackSlugs).
-    // When true, also walks work_pack_relationships one hop from
-    // workPackId and includes decisions linked to those related packs too
-    // — e.g. a decision made on Pack 1 that a related, concurrently-worked
-    // Pack 2 should already know about. Ignored when workPackId is absent.
+      .describe(
+        'Optional filter to Decisions explicitly linked to this Work Pack. Unlinked legacy history remains available by project or Run.',
+      ),
+    // Expand explicit artifact membership one hop through related Work Packs.
     includeRelated: z.boolean().default(false),
     activeOnly: z.boolean().default(true).describe('When true, exclude decisions superseded by a newer decision edge.'),
     limit: z
@@ -124,6 +114,8 @@ const successBranch = z
   .object({
     ok: z.literal(true),
     decisions: z.array(decisionEntrySchema),
+    associationScope: z.literal('explicit_artifact_links').optional(),
+    limitations: z.array(z.string()).optional(),
   })
   .strict();
 

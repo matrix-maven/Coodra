@@ -1,4 +1,6 @@
+import { workPackBindingSchema } from '@coodra/shared';
 import { z } from 'zod';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
 
 const evidenceItem = z
   .object({
@@ -7,6 +9,7 @@ const evidenceItem = z
     tool: z.string(),
     execution: z.enum(['succeeded', 'failed', 'unknown']),
     observedAtMs: z.number().optional(),
+    workPackBinding: workPackBindingSchema.optional(),
   })
   .strict();
 
@@ -24,6 +27,7 @@ export const checkpointSnapshotInputSchema = z
 
 const snapshot = z
   .object({
+    author: checkpointAuthorSchema.nullable(),
     snapshotId: z.string(),
     evidenceDigest: z.string(),
     predecessorId: z.string().nullable(),

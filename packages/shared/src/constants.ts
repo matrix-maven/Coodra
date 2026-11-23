@@ -37,6 +37,7 @@ export type EmbeddingDim = typeof EMBEDDING_DIM;
  * `isCoodraOwnMcpTool` (server-side backstop for the same bare-name shape).
  */
 export const COODRA_MCP_TOOL_NAMES = [
+  'bind_work_pack',
   'ping',
   'get_run_id',
   'lifecycle_event',

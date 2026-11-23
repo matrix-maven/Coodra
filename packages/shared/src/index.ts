@@ -8,6 +8,8 @@ export {
   type LifecycleEvidence,
   lifecycleEvidenceSchema,
   resolveCheckpointPolicy,
+  type WorkPackBinding,
+  workPackBindingSchema,
 } from './capture.js';
 export { type BaseEnv, baseEnvSchema, loadBaseEnv, parseEnv } from './config.js';
 export {

@@ -62,6 +62,7 @@ import {
 import { selectDiversifiedRecentContextPacks } from '../../lib/context-pack.js';
 import { composeTeachingReason, findMotivatingDecisions, pathFromToolInput } from '../../lib/policy-teaching.js';
 import { selectPromptRelevantContext } from '../../lib/prompt-context.js';
+import { readWorkPackBinding, toolSourceBinding, unknownWorkPackBinding } from '../../lib/work-pack-binding.js';
 import { createCheckPolicyHandler } from '../check-policy/handler.js';
 import { createGetRunIdHandler } from '../get-run-id/handler.js';
 import { createQueryDecisionsHandler } from '../query-decisions/handler.js';
@@ -952,6 +953,13 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     const projectConfig = await readCoodraProjectConfig(event.cwd);
     const projectSlug = projectConfig?.projectSlug ?? null;
     const runId = await resolveRunId({ deps, projectSlug, event, ctx });
+    // Freeze at hook acceptance before later awaits. A post-result may follow a task switch.
+    const sourceBinding =
+      runId !== null && deps.db.kind === 'sqlite' && deps.mode === 'solo'
+        ? event.eventPhase === 'post' || event.eventPhase === 'post_tool_use_failure'
+          ? toolSourceBinding(deps.db, runId, event.turnId, event.toolName)
+          : readWorkPackBinding(deps.db, runId)
+        : unknownWorkPackBinding();
     // COOD-84: a compaction may have dropped or summarised away
     // everything Coodra injected, so the generation counter advances and
     // the next prompt re-seeds the window.
@@ -1323,7 +1331,8 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
             subagentId: event.subagentId ?? null,
             subagentType: event.subagentType ?? null,
             observedAt: event.rawAt,
-            workPackAssociation: 'unknown',
+            workPackAssociation: sourceBinding.association,
+            workPackBinding: sourceBinding,
           },
           executionStatus: event.executionStatus ?? 'unknown',
           inputState: captured.input.state,

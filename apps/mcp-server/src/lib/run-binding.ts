@@ -127,6 +127,14 @@ export function createRunBindingRegistry(): RunBindingRegistry {
 
   return {
     observe({ sessionId, toolName, input, output }) {
+      // Checkpoint saves name the SOURCE Run; recovery/delegation may author from another Run.
+      if (
+        toolName === 'save_context_pack' &&
+        input !== null &&
+        typeof input === 'object' &&
+        (input as { meta?: { checkpoint?: unknown } }).meta?.checkpoint !== undefined
+      )
+        return;
       const source = RUN_BINDING_SOURCES[toolName];
       if (source === undefined) return;
       if (!succeeded(output)) return;

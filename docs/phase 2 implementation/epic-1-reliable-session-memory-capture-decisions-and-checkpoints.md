@@ -4,7 +4,7 @@ Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse
 
 ## Current state at a glance (23 November 2026)
 
-Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). **Revision 3 fixes are uncommitted** in the working tree. Nothing is pushed or deployed. Epic 1 is **not complete**.
+Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). Revision 3 live fixes are committed as `d872920`. Revision 4 attribution changes are locally implemented; verification is recorded below. Nothing is pushed or deployed. Epic 1 is **not complete**.
 
 | Area | Status |
 | --- | --- |
@@ -14,8 +14,8 @@ Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read fo
 | Retry budget, explicit bypass, resume | Implemented; live exhaustion to bypass observed |
 | Interruption recovery | Implemented; live recovery through `UserPromptSubmit` observed |
 | Compaction | Claude Code `PreCompact` never blocks regardless of setting; **manual** compaction observed live; automatic/error-recovery compaction not observed |
-| Delegation to a subagent / distinct author identity | **Not done.** Main-agent fallback only; `author_run_id` equals the source Run |
-| Source-time Work Pack attribution | **Not done** (membership recorded as `unknown`) |
+| Delegation to a subagent / distinct author identity | Source and transport-bound author are separated in Revision 4 fixtures; live delegation remains **unverified** |
+| Source-time Work Pack attribution | Revision 4 local SQLite implementation and fixtures; accepted pre-tool binding is frozen, missing history stays unknown; live verification pending |
 | Decision provenance contract (Epic 3 minimum) | **Not done** |
 | Postgres/team parity, other harnesses | **Not done** (tools return `unsupported_storage`; non-Claude hosts keep the old nudge) |
 
@@ -30,7 +30,7 @@ Acceptance cases (table under "Acceptance evidence to collect") against live evi
 | Failed save / unavailable delegation | Retry exhaustion to bypass observed live; rejected enqueue, temporary save failure and unavailable delegation are fixture only |
 | Interruption/recovery | Passed for kill-before-save and next-session recovery; kill-after-save-before-acknowledge is fixture only |
 | Compaction near limit | Manual only; automatic/error-recovery not observed |
-| Task association and identity | Not done |
+| Task association and identity | Revision 4 fixtures only; live delegation and task-switch matrix pending |
 | Privacy and scope | Fixture only (live runs used permitted fixture content) |
 | Store/read/sync compatibility | SQLite only; Postgres/sync unverified |
 
@@ -256,7 +256,7 @@ COOD-117 consumes Epic 1 attempt/snapshot/persisted-result evidence for observab
 
 ## Next implementation step
 
-Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host. Remaining, in this order: (1) commit the Revision 3 fixes; (2) observe **automatic** compaction and an **interactive** session on the pinned host; (3) delegation to a subagent with a distinct author identity, then separate source and author in `author_run_id`; (4) source-time Work Pack attribution and the minimum Epic 3 Decision provenance contract; (5) Postgres/team parity and non-Claude hosts. Do not mark Epic 1 complete from the baseline tests, evidence-reader success, a saved recap or the passing live matrix.
+Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host and is committed. Revision 4 implements local source/author and source-time task association. Next: minimum Epic 3 Decision provenance (source, candidate/authority and unknown agreement/delegation without invented endorsement), live task-switch/delegation checks, automatic/error-recovery compaction and interactive checks, then Postgres/team and Codex verification. Remaining acceptance cases above still apply. Epic 1 is not complete.
 
 ## Revision 1 verification
 
@@ -275,7 +275,7 @@ New fixtures cover structured/failed/missing/empty results; opt-in outputs; excl
 
 ## Revision 3 verification and evidence log
 
-23 November 2026, after the Revision 3 fixes (uncommitted):
+23 November 2026, after the Revision 3 fixes (now committed as `d872920`):
 
 | Check | Result |
 | --- | --- |
@@ -315,3 +315,18 @@ Observed hook order for manual compaction on 2.1.330: `SessionStart(resume)`, `P
 - The 3-second Stop wait adds latency to a Stop with queued evidence (inside the 10-second hook timeout). If the outbox is wedged, Stop proceeds without that evidence.
 - Existing plugin installations keep the old hook template until updated; the setting then appears to do nothing.
 - A fully covered older open snapshot stays `issued` in the table by design; code that counts `issued` rows directly will overcount.
+
+
+## Revision 4 — source identity and source-time Work Pack binding
+
+23 November 2026, local solo SQLite implementation. No installed runtime, production store or exporter was changed.
+
+- Checkpoint authors are server-stamped from the transport caller's existing Run binding, separately from the source Run. An unbound transport records a null author Run and explicit transport-only identity. The caller cannot supply author metadata. Exact persisted-pack readback supplies the acknowledgement and retry author; a different retry caller cannot replace it. A checkpoint save does not replace the transport's caller binding with its source Run. This is caller attribution, not proof of a distinct delegated child or parent relationship. Historical packs without author metadata remain unknown; legacy `author_run_id` values are not promoted to verified identity.
+- `bind_work_pack` reads status or applies an explicit source task binding with a required prior binding ID and reason. Immutable revisions reuse `run_events`; the current `runs.work_pack_id` remains a pointer. Bindings support shared tasks and explicit unbound state, reject stale concurrent writes and replay retries without restoring an old pointer. No migration or unattended worker was added.
+- Native pre-tool receipt captures the accepted binding. Post-tool evidence inherits that exact binding from canonical storage or the pending outbox, including delayed drain after rebinding. Missing/ambiguous pre evidence and historical raw pointers remain unknown. This establishes association at accepted pre-tool receipt, not an independently verified execution timestamp. Snapshots freeze these associations; checkpoint saves link only frozen source tasks and never rebind the source from the author's current task or a supplied slug.
+- Ordinary explicit Context Pack task saves continue to establish a Run binding. Intentional shared bindings survive a same-primary save. A binding failure is reported as a warning after pack persistence.
+- Decision association intent is frozen before the first insert and reused after retries/rebinding. Explicit additional task links remain intentional. Task- and issue-scoped Decision reads use explicit artifact links; current Run task/issue pointers cannot retrospectively move history. Legacy unlinked Decisions remain accessible by project/Run, with a limitation in task-scoped results. This does not implement Decision agreement, authority or the remaining Epic 3 provenance contract.
+
+Verification: focused integration selection passed **89 tests across 5 files**; MCP unit suite passed **374 tests across 33 files**. New fixtures cover distinct source/author Runs and author-preserving retry, queued pre A followed by delayed post after binding B, A → B → A, shared/unbound bindings, stale concurrent bind and retry, immutable Decision links and issue retrieval after pointer changes, and unknown legacy evidence. Full MCP integration passed **422 tests across 51 files** (localhost-enabled isolated fixtures); shared unit passed **463 tests across 31 files**. Shared, MCP and CLI typechecks and MCP build passed. Changed TypeScript Biome and `git diff --check` passed. The first sandbox run blocked HTTP listeners; all HTTP/telemetry fixtures passed with localhost enabled.
+
+Pending: live delegated child attribution, task-switch/recovery matrix on the pinned Claude host, automatic/error-recovery compaction and interactive sessions, Decision provenance, Postgres/team implementation and runtime validation, Codex parity, and store/read/sync upgrade/partial retry acceptance. Existing labelled deterministic fallback is preserved. An older pack or covered snapshot does not cover later evidence.

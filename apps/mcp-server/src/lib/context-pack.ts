@@ -12,6 +12,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { ContextPackStore } from '../framework/tool-context.js';
+import type { CheckpointAuthor } from './checkpoint-author.js';
 import { createMcpLogger } from './logger.js';
 
 /**
@@ -89,7 +90,11 @@ export interface ContextPackMeta {
   readonly openTodos?: ReadonlyArray<string>;
   readonly workPackSlug?: string;
   /** COOD-104 — server-issued checkpoint snapshot this pack claims to cover. */
-  readonly checkpoint?: { readonly snapshotId: string; readonly evidenceDigest: string };
+  readonly checkpoint?: {
+    readonly snapshotId: string;
+    readonly evidenceDigest: string;
+    readonly author?: CheckpointAuthor;
+  };
 }
 
 export type ContextPackSource = 'agent' | 'bridge_auto';
@@ -750,7 +755,8 @@ export function createContextPackStore(deps: CreateContextPackStoreDeps): Contex
       // than duplicating it.
       const exactMatch = existingRows.find((row) => row.title === input.title && row.content === input.content);
       if (exactMatch) {
-        const incomingWorkPackId = writeOptions.workPackId ?? null;
+        const incomingWorkPackId =
+          writeOptions.meta?.checkpoint === undefined ? (writeOptions.workPackId ?? null) : null;
         if ((exactMatch.workPackId ?? null) === null && incomingWorkPackId !== null) {
           await linkExistingContextPackToWorkPack(deps.db, exactMatch.id, incomingWorkPackId);
         }

@@ -22,6 +22,7 @@ const LIMITATIONS = [
 
 function view(snapshot: SnapshotRecord) {
   return {
+    author: snapshot.author,
     snapshotId: snapshot.id,
     evidenceDigest: snapshot.evidenceDigest,
     predecessorId: snapshot.predecessorId,

@@ -5,6 +5,7 @@ import { classifyImpactTarget, createLogger, type DecisionTargetType } from '@co
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
 import { requireActorIdentityForTeamMode } from '../../lib/actor-identity.js';
+import { decisionSourceBinding, readWorkPackBinding, unknownWorkPackBinding } from '../../lib/work-pack-binding.js';
 import type { RecordDecisionInput, RecordDecisionOutput } from './schema.js';
 
 /**
@@ -640,6 +641,8 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
     input: RecordDecisionInput,
     ctx: ToolContext,
   ): Promise<RecordDecisionOutput> {
+    const bindingAtReceipt =
+      deps.db.kind === 'sqlite' ? readWorkPackBinding(deps.db, input.runId) : unknownWorkPackBinding();
     const runAttribution = await selectRunAttribution(deps.db, input.runId);
     if (runAttribution === null) {
       handlerLogger.info(
@@ -709,6 +712,16 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
       }
     }
 
+    const frozenBinding =
+      deps.db.kind === 'sqlite'
+        ? decisionSourceBinding(deps.db, {
+            runId: input.runId,
+            decisionKey: idempotencyKey,
+            binding: existingDecisionBeforeInsert === null ? bindingAtReceipt : unknownWorkPackBinding(),
+            actorSessionId: ctx.sessionId,
+            now: ctx.now(),
+          })
+        : unknownWorkPackBinding();
     const { inserted, id, createdAt } = await insertIgnoreOnConflict(deps.db, {
       id: candidateDecisionId,
       orgId: actor?.orgId ?? runAttribution.orgId,
@@ -740,12 +753,13 @@ export function createRecordDecisionHandler(deps: RecordDecisionHandlerDeps) {
       await mergeImpactOnIdempotentHit(deps.db, id, input.impact ?? []);
     }
 
-    // coodra-work redesign, round 2 — always link to the run's current
-    // Work Pack (if any), plus any explicitly-named related packs. Runs
-    // even on an idempotent hit so a later call can add a new pack link
-    // to an already-recorded decision; safe no-op via ON CONFLICT.
+    // Frozen source membership survives retry/rebinding. Explicit additional slugs remain
+    // intentional additive links; a retry must never infer a new association from today's pointer.
     const workPackIdsToLink = new Set<string>();
-    if (runAttribution.workPackId !== null) workPackIdsToLink.add(runAttribution.workPackId);
+    if (frozenBinding.association === 'bound')
+      for (const workPackId of frozenBinding.workPackIds) workPackIdsToLink.add(workPackId);
+    if (deps.db.kind !== 'sqlite' && inserted && runAttribution.workPackId !== null)
+      workPackIdsToLink.add(runAttribution.workPackId);
     if (input.workPackSlugs !== undefined) {
       for (const slug of input.workPackSlugs) {
         const resolved = await selectWorkPackIdBySlug(deps.db, runAttribution.projectId, slug);

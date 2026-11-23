@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
 
 /**
  * Input schema for `coodra__save_context_pack`.
@@ -138,6 +139,7 @@ const successBranch = z
       .object({
         snapshotId: z.string(),
         covered: z.boolean(),
+        author: checkpointAuthorSchema.nullable().optional(),
         reason: z.string().optional(),
         coveredEvents: z.number().int().optional(),
         packContentDigest: z.string().optional(),

@@ -134,6 +134,19 @@ async function selectDecisionIdsLinkedToWorkPacks(db: DbHandle, workPackIds: Rea
   return rows.map((r) => r.decisionId);
 }
 
+async function selectDecisionIdsLinkedToIssue(db: DbHandle, projectId: string, issueRef: string): Promise<string[]> {
+  const query = sql`SELECT DISTINCT dl.decision_id AS id FROM work_pack_decision_links dl
+    JOIN work_packs wp ON wp.id = dl.work_pack_id
+    JOIN work_pack_external_links wl ON wl.work_pack_id = wp.id
+    JOIN external_work_items ew ON ew.id = wl.external_work_item_id
+    WHERE wp.project_id = ${projectId} AND ew.project_id = ${projectId} AND upper(ew.external_key) = ${issueRef}`;
+  const rows =
+    db.kind === 'sqlite'
+      ? db.db.all<{ id: string }>(query)
+      : ((await db.db.execute(query)) as unknown as { id: string }[]);
+  return rows.map((row) => row.id);
+}
+
 interface RawRow {
   readonly id: string;
   readonly runId: string;
@@ -202,6 +215,11 @@ async function selectDecisions(
   activeOnly: boolean,
   limit: number,
 ): Promise<RawRow[]> {
+  // Current Run pointers are discovery hints, never historical artifact membership.
+  if (workPackIds !== undefined && (linkedDecisionIds?.length ?? 0) === 0) return [];
+  const issueDecisionIds =
+    issueRef === undefined ? undefined : await selectDecisionIdsLinkedToIssue(db, projectId, issueRef);
+  if (issueDecisionIds !== undefined && issueDecisionIds.length === 0) return [];
   let rankedIds: RankedId[] | undefined;
   if (query !== undefined) {
     rankedIds = await selectDecisionIdsByQuery(db, projectId, query);
@@ -213,19 +231,11 @@ async function selectDecisions(
     const runs = sqliteSchema.runs;
     const conditions: SQL[] = [eq(runs.projectId, projectId)];
     if (runId !== undefined) conditions.push(eq(decisions.runId, runId));
-    // Module 09 J2 (ADR-016) — "what was decided for PROJ-412?": filter to
-    // decisions whose run is bound to this tracker issue (runs.issue_ref).
-    if (issueRef !== undefined) conditions.push(eq(runs.issueRef, issueRef));
-    // coodra-work redesign — matches either the transitive runs.work_pack_id
-    // link (spans every run tied to a Work Pack, not just one) OR the
-    // direct work_pack_decision_links tag (round 2) — see schema.ts docblock.
+    // Issue membership follows explicit artifact links through the Work Pack.
+    if (issueDecisionIds !== undefined) conditions.push(inArray(decisions.id, issueDecisionIds));
+    // A mutable Run pointer cannot establish historical Decision membership.
     if (workPackIds !== undefined && workPackIds.length > 0) {
-      const workPackConditions = [inArray(runs.workPackId, workPackIds)];
-      if (linkedDecisionIds !== undefined && linkedDecisionIds.length > 0) {
-        workPackConditions.push(inArray(decisions.id, linkedDecisionIds));
-      }
-      const combined = workPackConditions.length === 1 ? workPackConditions[0] : or(...workPackConditions);
-      if (combined !== undefined) conditions.push(combined);
+      conditions.push(inArray(decisions.id, linkedDecisionIds ?? []));
     }
     if (rankedIds !== undefined)
       conditions.push(
@@ -270,14 +280,9 @@ async function selectDecisions(
   // were previously missing on the postgres branch (team mode), silently
   // no-opping the issueRef filter there; fixed alongside the workPackId
   // addition rather than left as a divergent bug.
-  if (issueRef !== undefined) conditions.push(eq(runs.issueRef, issueRef));
+  if (issueDecisionIds !== undefined) conditions.push(inArray(decisions.id, issueDecisionIds));
   if (workPackIds !== undefined && workPackIds.length > 0) {
-    const workPackConditions = [inArray(runs.workPackId, workPackIds)];
-    if (linkedDecisionIds !== undefined && linkedDecisionIds.length > 0) {
-      workPackConditions.push(inArray(decisions.id, linkedDecisionIds));
-    }
-    const combined = workPackConditions.length === 1 ? workPackConditions[0] : or(...workPackConditions);
-    if (combined !== undefined) conditions.push(combined);
+    conditions.push(inArray(decisions.id, linkedDecisionIds ?? []));
   }
   if (rankedIds !== undefined)
     conditions.push(
@@ -433,6 +438,14 @@ export function createQueryDecisionsHandler(deps: QueryDecisionsHandlerDeps) {
     return {
       ok: true,
       decisions: rows.map((row) => toEntry(row, supersededBy.get(row.id) ?? null)),
+      ...(input.workPackId !== undefined || input.issueRef !== undefined
+        ? {
+            associationScope: 'explicit_artifact_links' as const,
+            limitations: [
+              'Legacy unlinked Decisions remain available by project or Run; current Run task/issue pointers are not historical membership.',
+            ],
+          }
+        : {}),
     };
   };
 }

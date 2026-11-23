@@ -116,7 +116,8 @@ describe('boot auto-migrate (verification finding §8.1)', () => {
     //   here stays invisible until `dist/` is rebuilt. wiki_ask landed
     //   without the count being updated and went unnoticed for exactly
     //   that reason (found while building COOD-81).
-    expect(tools.length).toBe(28);
+    // COOD-104 source-time attribution adds bind_work_pack.
+    expect(tools.length).toBe(29);
   });
 
   it('get_run_id succeeds against the freshly-migrated DB (proves projects table exists)', async () => {

@@ -246,6 +246,8 @@ export interface ContextDeps {
 
 /** Per-call fields the registry populates for every invocation. */
 export interface PerCallContext {
+  /** Caller identity learned before this invocation; never a history/source Run argument. */
+  readonly boundRunId?: string | null;
   readonly toolName: string;
   readonly sessionId: string;
   /** Unique id for this tool invocation. Distinct from `sessionId`. */

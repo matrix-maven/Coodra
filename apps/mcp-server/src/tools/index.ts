@@ -3,6 +3,7 @@ import type { DbHandle } from '@coodra/db';
 import type { GraphRefreshWorkerHandle } from '@coodra/lifecycle';
 
 import type { ToolRegistry } from '../framework/tool-registry.js';
+import { createBindWorkPackToolRegistration } from './bind-work-pack/manifest.js';
 import { createCheckPolicyToolRegistration } from './check-policy/manifest.js';
 import { createCheckpointSnapshotToolRegistration } from './checkpoint-snapshot/manifest.js';
 import { createGetRecipeToolRegistration } from './get-recipe/manifest.js';
@@ -65,6 +66,7 @@ export interface RegisterAllToolsDeps {
 }
 
 export function registerAllTools(registry: ToolRegistry, deps: RegisterAllToolsDeps): void {
+  registry.register(createBindWorkPackToolRegistration({ db: deps.db, mode: deps.mode }));
   registry.register(pingToolRegistration);
   registry.register(createGetRunIdToolRegistration({ db: deps.db, mode: deps.mode }));
   registry.register(

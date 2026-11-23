@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DbHandle } from '@coodra/db';
-import { lifecycleEvidenceSchema } from '@coodra/shared';
+import { lifecycleEvidenceSchema, type WorkPackBinding } from '@coodra/shared';
+import { type CheckpointAuthor, checkpointAuthorSchema } from './checkpoint-author.js';
 
 /**
  * COOD-104 — server-issued checkpoint snapshots and coverage validation (local solo SQLite).
@@ -28,6 +29,7 @@ const LIFECYCLE_MARKERS = new Set([
 const MUTATING_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 export interface SnapshotEvidenceItem {
+  readonly workPackBinding?: WorkPackBinding;
   readonly id: string;
   readonly fingerprint: string;
   readonly tool: string;
@@ -46,6 +48,7 @@ export interface SnapshotOmissions {
 }
 
 export interface SnapshotRecord {
+  readonly author: CheckpointAuthor | null;
   readonly id: string;
   readonly projectId: string;
   readonly sourceRunId: string;
@@ -83,6 +86,7 @@ export function digestEvidence(items: readonly SnapshotEvidenceItem[]): string {
 
 function rowToSnapshot(row: Record<string, unknown>): SnapshotRecord {
   return {
+    author: null,
     id: row.id as string,
     projectId: row.project_id as string,
     sourceRunId: row.source_run_id as string,
@@ -103,7 +107,20 @@ export function readSnapshot(db: SqliteDb, snapshotId: string): SnapshotRecord |
   const row = db.raw.prepare('SELECT * FROM checkpoint_snapshots WHERE id = ?').get(snapshotId) as
     | Record<string, unknown>
     | undefined;
-  return row === undefined ? null : rowToSnapshot(row);
+  if (row === undefined) return null;
+  const snapshot = rowToSnapshot(row);
+  if (snapshot.contextPackId !== null) {
+    const pack = db.raw.prepare('SELECT meta FROM context_packs WHERE id = ?').get(snapshot.contextPackId) as
+      | { meta: string | null }
+      | undefined;
+    try {
+      const author = checkpointAuthorSchema.safeParse(JSON.parse(pack?.meta ?? '{}').checkpoint?.author);
+      if (author.success) return { ...snapshot, author: author.data };
+    } catch {
+      /* historical author identity remains unknown */
+    }
+  }
+  return snapshot;
 }
 
 function coveredIds(db: SqliteDb, runId: string): Set<string> {
@@ -145,6 +162,9 @@ function scanUncovered(db: SqliteDb, run: { id: string; sessionId: string; agent
       continue;
     }
     items.push({
+      ...(parsed.data.source.workPackBinding !== undefined
+        ? { workPackBinding: parsed.data.source.workPackBinding }
+        : {}),
       id: row.id,
       fingerprint: sha256(row.tool_input),
       tool: row.tool_name,
@@ -363,7 +383,7 @@ export type AcknowledgeResult =
  */
 export function acknowledgeSnapshot(
   db: SqliteDb,
-  input: { snapshotId: string; contextPackId: string; authorRunId: string | null },
+  input: { snapshotId: string; contextPackId: string; authorRunId?: string | null },
   now: Date,
 ): AcknowledgeResult {
   const snapshot = readSnapshot(db, input.snapshotId);
@@ -386,7 +406,7 @@ export function acknowledgeSnapshot(
   if (pack === undefined) return { ok: false, reason: 'pack_not_found' };
   if (pack.run_id !== snapshot.sourceRunId || pack.project_id !== snapshot.projectId)
     return { ok: false, reason: 'run_mismatch' };
-  let manifest: { snapshotId?: unknown; evidenceDigest?: unknown } | undefined;
+  let manifest: { snapshotId?: unknown; evidenceDigest?: unknown; author?: unknown } | undefined;
   try {
     manifest = (JSON.parse(pack.meta ?? '{}') as { checkpoint?: typeof manifest }).checkpoint;
   } catch {
@@ -406,11 +426,14 @@ export function acknowledgeSnapshot(
   if (snapshot.evidence.some((item) => byId.get(item.id) !== item.fingerprint))
     return { ok: false, reason: 'evidence_changed' };
   const packContentDigest = sha256(pack.content);
+  // The author belongs to the persisted pack, not the source argument or this retrying caller.
+  const parsedAuthor = checkpointAuthorSchema.safeParse(manifest.author);
+  const authorRunId = parsedAuthor.success ? parsedAuthor.data.runId : null;
   const changed = db.raw
     .prepare(`UPDATE checkpoint_snapshots
       SET status = 'covered', context_pack_id = ?, pack_content_digest = ?, author_run_id = ?, resolved_at = ?
       WHERE id = ? AND status = 'issued'`)
-    .run(pack.id, packContentDigest, input.authorRunId, Math.floor(now.getTime() / 1000), snapshot.id).changes;
+    .run(pack.id, packContentDigest, authorRunId, Math.floor(now.getTime() / 1000), snapshot.id).changes;
   if (changed === 0) return { ok: false, reason: 'snapshot_not_open' };
   const covered = readSnapshot(db, snapshot.id);
   if (covered === null) return { ok: false, reason: 'snapshot_not_found' };

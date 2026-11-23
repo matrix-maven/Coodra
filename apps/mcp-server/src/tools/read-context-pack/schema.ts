@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
 
 /**
  * Input + output schemas for `coodra__read_context_pack` (M05 §5.2).
@@ -74,7 +75,10 @@ const foundBranch = z
         affectedFiles: z.array(z.string()).optional(),
         testStatus: z.enum(['pass', 'fail', 'skip', 'unknown']).optional(),
         openTodos: z.array(z.string()).optional(),
-        checkpoint: z.object({ snapshotId: z.string(), evidenceDigest: z.string() }).strict().optional(),
+        checkpoint: z
+          .object({ snapshotId: z.string(), evidenceDigest: z.string(), author: checkpointAuthorSchema.optional() })
+          .strict()
+          .optional(),
       })
       .strict()
       .nullable(),
