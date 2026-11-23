@@ -88,6 +88,8 @@ export interface ContextPackMeta {
   readonly testStatus?: 'pass' | 'fail' | 'skip' | 'unknown';
   readonly openTodos?: ReadonlyArray<string>;
   readonly workPackSlug?: string;
+  /** COOD-104 — server-issued checkpoint snapshot this pack claims to cover. */
+  readonly checkpoint?: { readonly snapshotId: string; readonly evidenceDigest: string };
 }
 
 export type ContextPackSource = 'agent' | 'bridge_auto';

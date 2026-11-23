@@ -193,6 +193,10 @@ function safeJsonParseMeta(raw: string | null) {
     if (Array.isArray(m.openTodos)) {
       result.openTodos = m.openTodos.filter((v): v is string => typeof v === 'string');
     }
+    const cp = m.checkpoint as Record<string, unknown> | undefined;
+    if (cp !== undefined && cp !== null && typeof cp.snapshotId === 'string' && typeof cp.evidenceDigest === 'string') {
+      result.checkpoint = { snapshotId: cp.snapshotId, evidenceDigest: cp.evidenceDigest };
+    }
     return result;
   } catch {
     return null;

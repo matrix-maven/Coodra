@@ -12,6 +12,7 @@ import { createLogger } from '@coodra/shared';
 import { and, eq } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
 import { requireActorIdentityForTeamMode } from '../../lib/actor-identity.js';
+import { acknowledgeSnapshot, readSnapshot } from '../../lib/checkpoint.js';
 import type { ContextPackWriteResult } from '../../lib/context-pack.js';
 import { touchWorkPackActivity } from '../../lib/context-pack.js';
 import type { SaveContextPackInput, SaveContextPackOutput } from './schema.js';
@@ -296,7 +297,48 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
     // before the run's lifecycle marker flips (avoids the narrow
     // window where a crashed process could leave a 'completed' run
     // with no pack).
-    await markRunCompleted(deps.db, input.runId);
+    //
+    // COOD-104: a checkpoint save is Stop/mid-session bookkeeping, so it must
+    // not end an active Run (Stop is turn completion, not session end).
+    const citedCheckpoint = resolvedMeta?.checkpoint;
+    if (citedCheckpoint === undefined) await markRunCompleted(deps.db, input.runId);
+
+    let checkpoint: Extract<SaveContextPackOutput, { ok: true }>['checkpoint'];
+    if (citedCheckpoint !== undefined) {
+      if (deps.db.kind !== 'sqlite') {
+        checkpoint = { snapshotId: citedCheckpoint.snapshotId, covered: false, reason: 'unsupported_storage' };
+      } else {
+        const snapshot = readSnapshot(deps.db, citedCheckpoint.snapshotId);
+        if (snapshot === null || snapshot.sourceRunId !== input.runId || snapshot.projectId !== projectId) {
+          // Cross-project / cross-Run references are rejected without revealing whether the id exists elsewhere.
+          checkpoint = { snapshotId: citedCheckpoint.snapshotId, covered: false, reason: 'snapshot_not_found' };
+        } else {
+          const acknowledged = acknowledgeSnapshot(
+            deps.db,
+            { snapshotId: snapshot.id, contextPackId: written.id, authorRunId: input.runId },
+            ctx.now(),
+          );
+          checkpoint = acknowledged.ok
+            ? {
+                snapshotId: snapshot.id,
+                covered: true,
+                coveredEvents: acknowledged.snapshot.evidence.length,
+                packContentDigest: acknowledged.packContentDigest,
+              }
+            : { snapshotId: snapshot.id, covered: false, reason: acknowledged.reason };
+        }
+      }
+      handlerLogger.info(
+        {
+          event: 'save_context_pack_checkpoint',
+          runId: input.runId,
+          snapshotId: citedCheckpoint.snapshotId,
+          covered: checkpoint.covered,
+          reason: checkpoint.reason,
+        },
+        'save_context_pack: checkpoint coverage validated against the persisted pack',
+      );
+    }
 
     return {
       ok: true,
@@ -306,6 +348,7 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
       source: written.source,
       status: written.status,
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(checkpoint !== undefined ? { checkpoint } : {}),
     };
   };
 }

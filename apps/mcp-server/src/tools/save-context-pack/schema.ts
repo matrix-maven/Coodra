@@ -33,6 +33,11 @@ const metaSchema = z
     testStatus: z.enum(['pass', 'fail', 'skip', 'unknown']).optional(),
     /** Remaining work the next session should pick up. */
     openTodos: z.array(z.string().min(1).max(MAX_META_STRING)).max(MAX_META_ARRAY).optional(),
+    /** COOD-104 — cite a server-issued checkpoint snapshot (from checkpoint_snapshot saveWith). */
+    checkpoint: z
+      .object({ snapshotId: z.string().min(1).max(256), evidenceDigest: z.string().min(1).max(128) })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -125,6 +130,20 @@ const successBranch = z
       .array(z.string().min(1))
       .optional()
       .describe('Non-fatal issues, e.g. meta.decisionIds that resolve to no decision. The pack still saved.'),
+    /**
+     * COOD-104 — present only when `meta.checkpoint` was supplied. The pack persisted either way;
+     * `covered` is true only after the exact persisted pack was read back and validated.
+     */
+    checkpoint: z
+      .object({
+        snapshotId: z.string(),
+        covered: z.boolean(),
+        reason: z.string().optional(),
+        coveredEvents: z.number().int().optional(),
+        packContentDigest: z.string().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

@@ -14,6 +14,14 @@ export const capturePolicySchema = z
   .strict();
 export type CapturePolicy = z.infer<typeof capturePolicySchema>;
 
+/** Checkpoint coordination is opt-in: `off` (default) never alters Stop behavior. */
+export const checkpointPolicySchema = z.object({ stop: z.enum(['off', 'request']).default('off') }).strict();
+export type CheckpointPolicy = z.infer<typeof checkpointPolicySchema>;
+export function resolveCheckpointPolicy(raw: unknown): CheckpointPolicy {
+  const parsed = checkpointPolicySchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : { stop: 'off' };
+}
+
 export const lifecycleEvidenceSchema = z
   .object({
     v: z.literal(1),

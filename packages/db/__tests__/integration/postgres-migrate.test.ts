@@ -28,6 +28,7 @@ const SCHEMA_TABLES = [
   'features',
   'integration_connections',
   'native_telemetry_events',
+  'checkpoint_snapshots',
   'pending_jobs',
   'policies',
   'policy_decisions',

@@ -1309,6 +1309,57 @@ export const nativeTelemetryEvents = pgTable(
 export type NativeTelemetryEvent = typeof nativeTelemetryEvents.$inferSelect;
 export type NewNativeTelemetryEvent = typeof nativeTelemetryEvents.$inferInsert;
 
+/**
+ * COOD-104 — server-issued checkpoint evidence snapshots.
+ *
+ * One row freezes the bounded set of Run evidence a checkpoint author was shown
+ * (identity + content fingerprint per item), so coverage is validated against
+ * identities the server chose, never an agent-supplied cursor or timestamp.
+ * `status` moves issued -> covered only after the exact persisted Context Pack
+ * was read back and its content digest and manifest validated. `attempts` bounds
+ * continuation retries for one stable snapshot. Rows clear with their source Run.
+ * SQLite mirror: `sqliteSchema.checkpointSnapshots` (`schema-parity.test.ts`).
+ */
+export const checkpointSnapshots = pgTable(
+  'checkpoint_snapshots',
+  {
+    id: text('id').primaryKey(),
+    orgId: text('org_id'),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    sourceRunId: text('source_run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    /** Previous snapshot for the same source Run, if any. Informational chain, not a cursor. */
+    predecessorId: text('predecessor_id'),
+    /** JSON: [{ id, fingerprint, tool, execution }] — the frozen evidence membership. */
+    evidenceJson: text('evidence_json').notNull(),
+    /** sha256 over the canonical membership list. */
+    evidenceDigest: text('evidence_digest').notNull(),
+    /** JSON: queue pending/dead counts, omitted and truncated counts at issue time. */
+    omissionsJson: text('omissions_json').notNull().default('{}'),
+    /** `issued` | `covered` | `bypassed` */
+    status: text('status').notNull().default('issued'),
+    attempts: integer('attempts').notNull().default(0),
+    /** Id of the first snapshot of this automatic-request attempt; budget and bypass are shared per attempt. */
+    attemptId: text('attempt_id'),
+    /** Epoch ms of the latest continuation request on this snapshot; NULL until one is made. */
+    lastRequestAt: bigint('last_request_at', { mode: 'number' }),
+    /** Pack persistence result, set only on validated coverage. */
+    contextPackId: text('context_pack_id'),
+    packContentDigest: text('pack_content_digest'),
+    /** Run that authored the checkpoint (may differ from the source Run). */
+    authorRunId: text('author_run_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [index('checkpoint_snapshots_run_created_idx').on(t.sourceRunId, t.createdAt)],
+);
+
+export type CheckpointSnapshot = typeof checkpointSnapshots.$inferSelect;
+export type NewCheckpointSnapshot = typeof checkpointSnapshots.$inferInsert;
+
 export type MemoryAccessEvent = typeof memoryAccessEvents.$inferSelect;
 export type NewMemoryAccessEvent = typeof memoryAccessEvents.$inferInsert;
 

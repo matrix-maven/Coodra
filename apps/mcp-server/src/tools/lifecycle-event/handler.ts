@@ -25,7 +25,13 @@ import {
   loadFeaturesIndexForSession,
 } from '@coodra/lifecycle';
 import { resolveAskOutcomeApproved } from '@coodra/policy';
-import { COODRA_MCP_TOOL_NAMES, captureLifecycleEvidence, createLogger, GRAPHIFY_MCP_TOOL_NAMES } from '@coodra/shared';
+import {
+  COODRA_MCP_TOOL_NAMES,
+  captureLifecycleEvidence,
+  createLogger,
+  GRAPHIFY_MCP_TOOL_NAMES,
+  resolveCheckpointPolicy,
+} from '@coodra/shared';
 import {
   AntigravityHookPayloadSchema,
   adaptAntigravity,
@@ -46,6 +52,12 @@ import { renderWorkflowPolicyContext } from '@coodra/shared/workflow-policy';
 import type { IdempotencyKey } from '../../framework/idempotency.js';
 import type { RunRecordResult, ToolContext } from '../../framework/tool-context.js';
 import { getActorIdentity } from '../../lib/actor-identity.js';
+import {
+  freezeForCompaction,
+  pendingCheckpointNote,
+  planStopCheckpoint,
+  stopContinuationReason,
+} from '../../lib/checkpoint.js';
 import { selectDiversifiedRecentContextPacks } from '../../lib/context-pack.js';
 import { composeTeachingReason, findMotivatingDecisions, pathFromToolInput } from '../../lib/policy-teaching.js';
 import { selectPromptRelevantContext } from '../../lib/prompt-context.js';
@@ -849,6 +861,7 @@ function sessionAdditionalContext(args: {
   readonly workflowPolicy: unknown | null;
   readonly recentContext?: string | null;
   readonly recipesIndex?: string | null;
+  readonly checkpointNote?: string | null;
 }): string {
   const lines = [SESSION_CONTRACT];
   if (args.projectSlug !== null) {
@@ -872,6 +885,9 @@ function sessionAdditionalContext(args: {
   }
   if (args.recentContext !== undefined && args.recentContext !== null) {
     lines.push('', '---', '', args.recentContext);
+  }
+  if (args.checkpointNote !== undefined && args.checkpointNote !== null) {
+    lines.push('', '---', '', args.checkpointNote);
   }
   return lines.join('\n');
 }
@@ -1163,7 +1179,21 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     // SessionStart (source: "compact") right after, and that hook already
     // re-runs `renderRecentContext` unconditionally (no matcher on
     // SessionStart) — see hooksConfig() in claude-plugin.ts.
-    if (hookEventName === 'PreCompact' && runId !== null && projectSlug !== null) {
+    if (
+      hookEventName === 'PreCompact' &&
+      input.agentType === 'claude_code' &&
+      runId !== null &&
+      projectSlug !== null &&
+      deps.mode === 'solo' &&
+      deps.db.kind === 'sqlite' &&
+      resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
+    ) {
+      // COOD-104: Claude Code's compaction is never blocked on the model's room to summarize (a veto during
+      // context-limit recovery fails the user's request, and `trigger: auto` cannot tell the cases apart).
+      // Freeze pending state only; SessionStart/next-prompt restores it.
+      freezeForCompaction(deps.db, projectSlug, runId, ctx.now());
+    }
+    if (hookEventName === 'PreCompact' && input.agentType !== 'claude_code' && runId !== null && projectSlug !== null) {
       const alreadyNudged = await getRunCompactionNudgedAt(deps.db, runId);
       if (alreadyNudged === null) {
         const queryDecisions = createQueryDecisionsHandler({ db: deps.db });
@@ -1180,6 +1210,28 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
             'anything new since, then coodra__save_context_pack, before compacting — this is a one-time nudge.';
           await markRunCompactionNudged(deps.db, runId, ctx.now());
         }
+      }
+    }
+
+    // COOD-104 opt-in Stop checkpoint request. Normal Stop only (turn completion, not session end); never
+    // waits on inference. Whether the host actually continues is observed live, not assumed from this reply.
+    if (
+      hookEventName === 'Stop' &&
+      runId !== null &&
+      projectSlug !== null &&
+      deps.mode === 'solo' &&
+      deps.db.kind === 'sqlite' &&
+      resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
+    ) {
+      const plan = planStopCheckpoint(deps.db, projectSlug, runId, ctx.now());
+      if (plan.action === 'request') {
+        permissionDecision = 'deny';
+        reason = stopContinuationReason(plan.snapshot, plan.attempt);
+      } else if (plan.action === 'bypass') {
+        logger.warn(
+          { event: 'checkpoint_bypassed_retry_exhausted', runId, snapshotId: plan.snapshot.id },
+          'Stop checkpoint request budget exhausted; snapshot explicitly bypassed, evidence stays uncovered',
+        );
       }
     }
 
@@ -1533,8 +1585,17 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       }
     }
 
+    const checkpointNote =
+      isSessionStartEquivalent &&
+      projectSlug !== null &&
+      deps.mode === 'solo' &&
+      deps.db.kind === 'sqlite' &&
+      resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
+        ? pendingCheckpointNote(deps.db, projectSlug)
+        : null;
     const sessionContext = isSessionStartEquivalent
       ? sessionAdditionalContext({
+          checkpointNote,
           projectSlug,
           runId,
           workflowPolicy: projectConfig?.workflowPolicy ?? null,

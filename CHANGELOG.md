@@ -4,6 +4,14 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- **Claude Code compaction is no longer blocked by Coodra's "Decisions but no Context Pack" rule, regardless of the `checkpoint` setting.** Blocking `PreCompact` during context-limit error recovery makes the user's request fail, and `trigger: "auto"` cannot tell that case from proactive compaction. Other harnesses keep the old one-time nudge. Setting `checkpoint.stop` to `off` (the default) disables automatic checkpoint requests only; it does not restore the old blocker.
+
+### Added
+
+- **Experimental, unverified checkpoint coverage (COOD-104).** Server-issued evidence snapshots (`checkpoint_snapshots`, new migration), a `checkpoint_snapshot` tool, `save_context_pack` `meta.checkpoint` readback validation, and an opt-in `checkpoint: { "stop": "request" }` project setting that asks the agent for a checkpoint on Stop (bounded retries, explicit bypass) and surfaces interrupted capture at SessionStart. Off by default. Verified only against synthetic fixtures; live Claude Code behavior (Stop continuation, post-compaction delivery) has not been observed. Local solo SQLite only.
+
 ## [0.5.14] - 2026-08-20
 
 ### Fixed

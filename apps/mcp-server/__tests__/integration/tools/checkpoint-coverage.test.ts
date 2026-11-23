@@ -1,0 +1,337 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { migrateSqlite, type SqliteHandle } from '@coodra/db';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ToolRegistry } from '../../../src/framework/tool-registry.js';
+import { MAX_CONTINUATION_REQUESTS, recordContinuationRequest } from '../../../src/lib/checkpoint.js';
+import { createContextPackStore } from '../../../src/lib/context-pack.js';
+import { createDbClient } from '../../../src/lib/db.js';
+import { createRunRecorder } from '../../../src/lib/run-recorder.js';
+import { createCheckpointSnapshotToolRegistration } from '../../../src/tools/checkpoint-snapshot/manifest.js';
+import { createLifecycleEventToolRegistration } from '../../../src/tools/lifecycle-event/manifest.js';
+import { createReadContextPackToolRegistration } from '../../../src/tools/read-context-pack/manifest.js';
+import { createSaveContextPackToolRegistration } from '../../../src/tools/save-context-pack/manifest.js';
+import { makeFakeDeps } from '../../helpers/fake-deps.js';
+import { drainOutbox } from '../_helpers/drain-outbox.js';
+
+// biome-ignore lint/suspicious/noExplicitAny: loosely-typed tool output fixture
+type Out = Record<string, any>;
+
+describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic fixtures)', () => {
+  let db: SqliteHandle;
+  let close: () => Promise<void>;
+  let cwd: string;
+  let registry: ToolRegistry;
+  let runId: string;
+  const slug = 'fixture-checkpoint';
+
+  async function fire(name: string, extra: Record<string, unknown> = {}) {
+    const r = await registry.handleCall(
+      'lifecycle_event',
+      { agentType: 'claude_code', rawPayload: { session_id: 'native-ckpt', hook_event_name: name, cwd, ...extra } },
+      'fixture-transport',
+      { agentType: 'claude_code' },
+    );
+    return r.structuredContent as Out;
+  }
+  const write = (id: string, response: unknown = { type: 'create', filePath: 'a.ts' }) =>
+    fire('PostToolUse', {
+      tool_name: 'Write',
+      tool_use_id: id,
+      tool_input: { file_path: 'a.ts' },
+      tool_response: response,
+    });
+  async function call(tool: string, input: Record<string, unknown>) {
+    const r = await registry.handleCall(tool, input, 'author-session');
+    return r.structuredContent as Out;
+  }
+  const snapshot = (action: string, extra = {}) =>
+    call('checkpoint_snapshot', { projectSlug: slug, sourceRunId: runId, action, ...extra });
+  const save = (content: string, checkpoint?: unknown, title = 'Checkpoint') =>
+    call('save_context_pack', {
+      runId,
+      title,
+      content,
+      ...(checkpoint === undefined ? {} : { meta: { checkpoint } }),
+    });
+  const runStatus = () =>
+    (db.raw.prepare('SELECT status FROM runs WHERE id = ?').get(runId) as { status: string }).status;
+
+  const checkpointConfig: unknown = { stop: 'request' };
+  beforeEach(async () => {
+    const client = createDbClient({ mode: 'solo', sqlite: { path: ':memory:', skipPragmas: true } });
+    const handle = client.asInternalHandle();
+    if (handle.kind !== 'sqlite') throw new Error('expected SQLite');
+    db = handle;
+    close = () => client.client.close();
+    migrateSqlite(db.db);
+    cwd = await mkdtemp(join(tmpdir(), 'coodra-ckpt-'));
+    await mkdir(join(cwd, '.coodra'));
+    await writeFile(
+      join(cwd, '.coodra', 'config.json'),
+      JSON.stringify({ projectSlug: slug, capture: { toolResults: true }, checkpoint: checkpointConfig }),
+    );
+    const store = createContextPackStore({ db, contextPacksRoot: join(cwd, 'packs') });
+    registry = new ToolRegistry({ deps: makeFakeDeps({ runRecorder: createRunRecorder({ db }), contextPack: store }) });
+    registry.register(createLifecycleEventToolRegistration({ db, mode: 'solo', contextPacksRoot: join(cwd, 'packs') }));
+    registry.register(createCheckpointSnapshotToolRegistration({ db, mode: 'solo' }));
+    registry.register(createSaveContextPackToolRegistration({ db }));
+    registry.register(createReadContextPackToolRegistration({ db }));
+    runId = String((await fire('SessionStart')).runId);
+    await drainOutbox(db);
+  });
+  afterEach(async () => {
+    await close();
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  it('covers exactly the frozen evidence, keeps the Run active, and round-trips the manifest by exact pack id', async () => {
+    await write('w1');
+    await drainOutbox(db);
+    const issued = await snapshot('issue');
+    expect(issued.ok).toBe(true);
+    expect(issued.meaningful).toBe(true);
+    expect(issued.snapshot.evidence).toHaveLength(1);
+    const saved = await save('narrative 1', issued.saveWith.checkpoint);
+    expect(saved.checkpoint).toMatchObject({ covered: true, coveredEvents: 1 });
+    expect(runStatus()).toBe('in_progress');
+    const read = await call('read_context_pack', { packId: saved.contextPackId });
+    expect(read.meta.checkpoint).toEqual(issued.saveWith.checkpoint);
+    expect((await snapshot('status')).uncoveredCount).toBe(0);
+    expect((await snapshot('issue')).error).toBe('nothing_uncovered');
+  });
+
+  it('keeps later work and late-arriving older evidence uncovered; a new snapshot covers only the rest', async () => {
+    await write('w1');
+    await drainOutbox(db);
+    const first = await snapshot('issue');
+    // A delayed accepted write that arrives after the snapshot with an older source timestamp.
+    await write('late');
+    db.raw.prepare("UPDATE run_events SET created_at = 1 WHERE tool_use_id LIKE '%late%'").run();
+    await drainOutbox(db);
+    await save('first narrative', first.saveWith.checkpoint);
+    const status = await snapshot('status');
+    expect(status.uncoveredCount).toBe(1);
+    const second = await snapshot('issue');
+    expect(second.snapshot.predecessorId).toBe(first.snapshot.snapshotId);
+    // Identical prose for a distinct snapshot must not reuse the old pack's coverage.
+    const same = await save('first narrative', second.saveWith.checkpoint);
+    expect(same.checkpoint).toMatchObject({ covered: false, reason: 'manifest_mismatch' });
+    expect((await snapshot('status')).uncoveredCount).toBe(1);
+    const fresh = await save('second narrative', second.saveWith.checkpoint, 'Checkpoint 2');
+    expect(fresh.checkpoint.covered).toBe(true);
+    expect((await snapshot('status')).uncoveredCount).toBe(0);
+  });
+
+  it('reuses the same open snapshot for unchanged evidence and bounds continuation requests', async () => {
+    await write('w1');
+    await drainOutbox(db);
+    const a = await snapshot('issue');
+    const b = await snapshot('issue');
+    expect(b.reused).toBe(true);
+    expect(b.snapshot.snapshotId).toBe(a.snapshot.snapshotId);
+    const id = a.snapshot.snapshotId as string;
+    for (let i = 1; i <= MAX_CONTINUATION_REQUESTS; i++) {
+      expect(recordContinuationRequest(db, id)).toEqual({ allowed: true, attempt: i });
+    }
+    expect(recordContinuationRequest(db, id)).toEqual({ allowed: false, reason: 'exhausted' });
+  });
+
+  it('does not treat failed, shell or read-only activity as meaningful and keeps a bypass uncovered', async () => {
+    await fire('PostToolUseFailure', { tool_name: 'Write', tool_use_id: 'f1', tool_error: 'nope' });
+    await fire('PostToolUse', { tool_name: 'Bash', tool_use_id: 'b1', tool_response: { stdout: 'ok' } });
+    await fire('PostToolUse', { tool_name: 'Read', tool_use_id: 'r1', tool_response: 'x' });
+    await drainOutbox(db);
+    const issued = await snapshot('issue');
+    expect(issued.meaningful).toBe(false);
+    expect(issued.uncoveredCount).toBeGreaterThan(0);
+    const bypassed = await snapshot('bypass', { snapshotId: issued.snapshot.snapshotId, reason: 'retries exhausted' });
+    expect(bypassed.snapshot.status).toBe('bypassed');
+    expect((await snapshot('status')).uncoveredCount).toBe(issued.uncoveredCount);
+    expect((await save('late recap', issued.saveWith.checkpoint)).checkpoint).toMatchObject({
+      covered: false,
+      reason: 'snapshot_not_open',
+    });
+  });
+
+  it('rejects unknown, cross-project and tampered references without advancing coverage', async () => {
+    await write('w1');
+    await drainOutbox(db);
+    const issued = await snapshot('issue');
+    const unknown = await save('n', { snapshotId: 'ckpt_missing', evidenceDigest: 'x' });
+    expect(unknown.checkpoint).toMatchObject({ covered: false, reason: 'snapshot_not_found' });
+    const wrongDigest = await save('n2', { snapshotId: issued.snapshot.snapshotId, evidenceDigest: 'bad' }, 'T2');
+    expect(wrongDigest.checkpoint).toMatchObject({ covered: false, reason: 'manifest_mismatch' });
+    // Evidence mutated after the snapshot is frozen.
+    db.raw
+      .prepare("UPDATE run_events SET tool_input = tool_input || ' ' WHERE id = ?")
+      .run(issued.snapshot.evidence[0].id);
+    const tampered = await save('n3', issued.saveWith.checkpoint, 'T3');
+    expect(tampered.checkpoint).toMatchObject({ covered: false });
+    expect((await snapshot('status')).uncoveredCount).toBe(1);
+    expect(
+      (await registry.handleCall('checkpoint_snapshot', { projectSlug: 'other', sourceRunId: runId }, 's'))
+        .structuredContent,
+    ).toMatchObject({ ok: false, error: 'run_not_found' });
+  });
+
+  it('a retry after persistence but before acknowledgement recovers the same save without a duplicate pack', async () => {
+    await write('w1');
+    await drainOutbox(db);
+    const issued = await snapshot('issue');
+    const first = await save('recap', issued.saveWith.checkpoint);
+    // Simulate a crash between pack persistence and acknowledgement.
+    db.raw
+      .prepare(
+        "UPDATE checkpoint_snapshots SET status = 'issued', context_pack_id = NULL, pack_content_digest = NULL, resolved_at = NULL",
+      )
+      .run();
+    const retry = await save('recap', issued.saveWith.checkpoint);
+    expect(retry.contextPackId).toBe(first.contextPackId);
+    expect(retry.status).toBe('idempotent_hit');
+    expect(retry.checkpoint.covered).toBe(true);
+    expect(db.raw.prepare('SELECT count(*) AS n FROM context_packs WHERE run_id = ?').get(runId)).toEqual({ n: 1 });
+  });
+
+  it('ordinary saves still complete the Run', async () => {
+    await save('plain recap');
+    expect(runStatus()).toBe('completed');
+  });
+
+  describe('opt-in Stop coordinator', () => {
+    const stopOut = async () => (await fire('Stop')).hookOutput as Out | undefined;
+
+    it('requests a checkpoint once per stable snapshot, then bypasses explicitly and does not re-request', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      const first = await stopOut();
+      expect(first?.decision).toBe('block');
+      expect(first?.reason).toContain('request 1 of 2');
+      const status = await snapshot('status');
+      expect(first?.reason).toContain(status.snapshot.snapshotId);
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      // Budget exhausted: allow the stop, record an explicit bypass, keep evidence uncovered.
+      expect((await stopOut())?.decision).toBeUndefined();
+      const statuses = db.raw.prepare('SELECT status FROM checkpoint_snapshots').all() as Array<{ status: string }>;
+      expect(statuses.map((r) => r.status)).toEqual(['bypassed']);
+      // Further Stops with the same evidence never mint a new budget.
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await snapshot('status')).uncoveredCount).toBe(1);
+      // New meaningful work changes the membership and starts a fresh stable attempt.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+    });
+
+    it('stays quiet without meaningful work, after coverage, and for repeated Stops', async () => {
+      await fire('PostToolUse', { tool_name: 'Read', tool_use_id: 'r1', tool_response: 'x' });
+      await drainOutbox(db);
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+      await write('w1');
+      await drainOutbox(db);
+      expect((await stopOut())?.decision).toBe('block');
+      const status = await snapshot('status');
+      await save('recap', status.saveWith.checkpoint);
+      expect((await stopOut())?.decision).toBeUndefined();
+      // Checkpoint tooling activity alone cannot self-trigger.
+      await snapshot('status');
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect(runStatus()).toBe('in_progress');
+    });
+  });
+
+  describe('attempt identity, compaction and recovery', () => {
+    const stopOut = async () => (await fire('Stop')).hookOutput as Out | undefined;
+    const readOnly = (id: string) => fire('PostToolUse', { tool_name: 'Read', tool_use_id: id, tool_response: 'x' });
+
+    it('read-only events and the authoring activity itself cannot reset the retry budget', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      await readOnly('r1');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      await readOnly('r2');
+      await drainOutbox(db);
+      // Third Stop: budget is shared across the changed snapshots, so the stop is allowed and bypassed.
+      expect((await stopOut())?.decision).toBeUndefined();
+      await readOnly('r3');
+      await drainOutbox(db);
+      expect((await stopOut())?.decision).toBeUndefined();
+      const statuses = db.raw.prepare('SELECT status FROM checkpoint_snapshots').all() as Array<{ status: string }>;
+      expect(statuses.every((r) => r.status === 'bypassed')).toBe(true);
+      // Only a genuinely new mutation opens a new automatic attempt.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+    });
+
+    it('PreCompact allows compaction and freezes pending state; SessionStart restores it', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      const pre = (await fire('PreCompact', { trigger: 'auto' })).hookOutput as Out;
+      expect(pre.decision).toBeUndefined();
+      const open = db.raw.prepare("SELECT attempts FROM checkpoint_snapshots WHERE status = 'issued'").all();
+      expect(open).toEqual([{ attempts: 0 }]);
+      const start = (await fire('SessionStart', { source: 'compact' })).hookOutput as Out;
+      expect(JSON.stringify(start)).toContain('Interrupted checkpoint capture');
+      expect(JSON.stringify(start)).toContain(runId);
+      // Once covered, the note disappears.
+      const status = await snapshot('status');
+      await save('recap', status.saveWith.checkpoint);
+      expect(JSON.stringify((await fire('SessionStart', { source: 'compact' })).hookOutput)).not.toContain(
+        'Interrupted checkpoint capture',
+      );
+    });
+
+    it('a late-delivered, already-accepted mutation does not renew the budget', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      // Accepted before the request but delivered after it: older hook receipt time.
+      await write('late-w0');
+      await drainOutbox(db);
+      db.raw
+        .prepare(
+          "UPDATE run_events SET tool_input = json_set(tool_input, '$.evidence.source.observedAt', '2000-01-01T00:00:00.000Z') WHERE tool_use_id LIKE '%late-w0%'",
+        )
+        .run();
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+    });
+
+    it('bypassed evidence stays uncovered, inspectable, and can be explicitly resumed', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      await stopOut();
+      await stopOut();
+      expect((await stopOut())?.decision).toBeUndefined();
+      // Gone from automatic reminders...
+      expect(JSON.stringify((await fire('SessionStart')).hookOutput)).not.toContain('Interrupted checkpoint capture');
+      // ...but still uncovered and listed.
+      const status = await snapshot('status');
+      expect(status.uncoveredCount).toBe(1);
+      expect(status.bypassed).toHaveLength(1);
+      // Explicit resume mints a new snapshot chained to the bypassed one and can be covered.
+      const resumed = await snapshot('issue');
+      expect(resumed.snapshot.predecessorId).toBe(status.bypassed[0].snapshotId);
+      expect((await save('resumed recap', resumed.saveWith.checkpoint)).checkpoint.covered).toBe(true);
+      expect((await snapshot('status')).uncoveredCount).toBe(0);
+    });
+
+    it('re-emits the pending note on the first prompt after PostCompact (host event sequence PostCompact -> UserPromptSubmit)', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      await fire('PreCompact', { trigger: 'auto' });
+      await fire('PostCompact', { trigger: 'auto' });
+      const prompt = (await fire('UserPromptSubmit', { prompt: 'continue please' })).hookOutput as Out;
+      expect(JSON.stringify(prompt)).toContain('Interrupted checkpoint capture');
+    });
+  });
+});

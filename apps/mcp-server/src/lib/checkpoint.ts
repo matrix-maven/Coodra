@@ -1,0 +1,500 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DbHandle } from '@coodra/db';
+import { lifecycleEvidenceSchema } from '@coodra/shared';
+
+/**
+ * COOD-104 — server-issued checkpoint snapshots and coverage validation (local solo SQLite).
+ *
+ * Coverage is membership by evidence identity, never a timestamp or an agent-supplied cursor:
+ * a snapshot freezes the ids + content fingerprints of uncovered evidence the server chose;
+ * only a `covered` snapshot removes those ids from "uncovered". Late arrivals with old source
+ * timestamps therefore stay uncovered until a later snapshot includes them.
+ */
+
+export const MAX_SNAPSHOT_EVENTS = 200;
+/** Initial request plus one retry for a stable snapshot. */
+export const MAX_CONTINUATION_REQUESTS = 2;
+/** Tools whose proven-successful result is meaningful mutation evidence. Shell is deliberately absent. */
+/** Content-free lifecycle markers: never evidence worth a checkpoint, so repeated Stops cannot self-trigger one. */
+const LIFECYCLE_MARKERS = new Set([
+  'SessionStart',
+  'Stop',
+  'StopFailure',
+  'SessionEnd',
+  'PreCompact',
+  'UserPromptSubmit',
+  'Notification',
+]);
+const MUTATING_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+export interface SnapshotEvidenceItem {
+  readonly id: string;
+  readonly fingerprint: string;
+  readonly tool: string;
+  readonly execution: 'succeeded' | 'failed' | 'unknown';
+  /** Hook receipt time of the source event (epoch ms), preserved through late delivery. */
+  readonly observedAtMs?: number;
+}
+
+export interface SnapshotOmissions {
+  readonly queuePending: number;
+  readonly queueDead: number;
+  /** Uncovered v1 evidence not included because the snapshot is bounded. */
+  readonly remainingUncovered: number;
+  /** Rows with a v1 envelope that failed validation or belonged to another source identity. */
+  readonly invalidEnvelopes: number;
+}
+
+export interface SnapshotRecord {
+  readonly id: string;
+  readonly projectId: string;
+  readonly sourceRunId: string;
+  readonly predecessorId: string | null;
+  readonly evidence: readonly SnapshotEvidenceItem[];
+  readonly evidenceDigest: string;
+  readonly omissions: SnapshotOmissions;
+  readonly status: 'issued' | 'covered' | 'bypassed';
+  readonly attempts: number;
+  readonly attemptId: string | null;
+  readonly lastRequestAt: number | null;
+  readonly contextPackId: string | null;
+  readonly packContentDigest: string | null;
+}
+
+export interface CheckpointStatus {
+  readonly uncoveredCount: number;
+  /** True when uncovered evidence contains a proven-successful mutation by a known mutating tool. */
+  readonly meaningful: boolean;
+  readonly queuePending: number;
+  readonly queueDead: number;
+  readonly lastCoveredSnapshotId: string | null;
+  readonly openSnapshot: SnapshotRecord | null;
+  /** Bypassed (explicitly abandoned) snapshots: evidence remains uncovered and resumable via a new `issue`. */
+  readonly bypassed: readonly { readonly snapshotId: string; readonly evidenceCount: number }[];
+}
+
+type SqliteDb = Extract<DbHandle, { kind: 'sqlite' }>;
+
+const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+export function digestEvidence(items: readonly SnapshotEvidenceItem[]): string {
+  return sha256(items.map((item) => `${item.id}:${item.fingerprint}`).join('\n'));
+}
+
+function rowToSnapshot(row: Record<string, unknown>): SnapshotRecord {
+  return {
+    id: row.id as string,
+    projectId: row.project_id as string,
+    sourceRunId: row.source_run_id as string,
+    predecessorId: (row.predecessor_id as string | null) ?? null,
+    evidence: JSON.parse(row.evidence_json as string) as SnapshotEvidenceItem[],
+    evidenceDigest: row.evidence_digest as string,
+    omissions: JSON.parse(row.omissions_json as string) as SnapshotOmissions,
+    status: row.status as SnapshotRecord['status'],
+    attempts: row.attempts as number,
+    attemptId: (row.attempt_id as string | null) ?? null,
+    lastRequestAt: (row.last_request_at as number | null) ?? null,
+    contextPackId: (row.context_pack_id as string | null) ?? null,
+    packContentDigest: (row.pack_content_digest as string | null) ?? null,
+  };
+}
+
+export function readSnapshot(db: SqliteDb, snapshotId: string): SnapshotRecord | null {
+  const row = db.raw.prepare('SELECT * FROM checkpoint_snapshots WHERE id = ?').get(snapshotId) as
+    | Record<string, unknown>
+    | undefined;
+  return row === undefined ? null : rowToSnapshot(row);
+}
+
+function coveredIds(db: SqliteDb, runId: string): Set<string> {
+  const rows = db.raw
+    .prepare("SELECT evidence_json FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'covered'")
+    .all(runId) as Array<{ evidence_json: string }>;
+  const ids = new Set<string>();
+  for (const row of rows) for (const item of JSON.parse(row.evidence_json) as SnapshotEvidenceItem[]) ids.add(item.id);
+  return ids;
+}
+
+interface UncoveredScan {
+  readonly items: SnapshotEvidenceItem[];
+  readonly invalidEnvelopes: number;
+  readonly queuePending: number;
+  readonly queueDead: number;
+}
+
+/** Uncovered privacy-reviewed v1 evidence for a source Run, oldest first, by identity. */
+function scanUncovered(db: SqliteDb, run: { id: string; sessionId: string; agentType: string; projectId: string }) {
+  const covered = coveredIds(db, run.id);
+  const rows = db.raw
+    .prepare(`SELECT id, phase, tool_name, tool_input FROM run_events
+      WHERE run_id = ? AND CASE WHEN json_valid(tool_input) THEN json_extract(tool_input, '$.evidence.v') END = 1
+      ORDER BY created_at ASC, id ASC`)
+    .all(run.id) as Array<{ id: string; phase: string; tool_name: string; tool_input: string }>;
+  const items: SnapshotEvidenceItem[] = [];
+  let invalidEnvelopes = 0;
+  for (const row of rows) {
+    if (covered.has(row.id) || LIFECYCLE_MARKERS.has(row.tool_name)) continue;
+    const parsed = lifecycleEvidenceSchema.safeParse((JSON.parse(row.tool_input) as { evidence?: unknown }).evidence);
+    if (
+      !parsed.success ||
+      parsed.data.source.runId !== run.id ||
+      parsed.data.source.sessionId !== run.sessionId ||
+      parsed.data.source.agentType !== run.agentType
+    ) {
+      invalidEnvelopes++;
+      continue;
+    }
+    items.push({
+      id: row.id,
+      fingerprint: sha256(row.tool_input),
+      tool: row.tool_name,
+      // Only a post-tool receipt can carry a result; other phases cannot prove mutation.
+      execution: row.phase === 'post' || row.phase === 'post_tool' ? parsed.data.executionStatus : 'unknown',
+      observedAtMs: Date.parse(parsed.data.source.observedAt),
+    });
+  }
+  const queue = db.raw
+    .prepare(`SELECT
+      coalesce(sum(CASE WHEN status != 'dead' THEN 1 ELSE 0 END), 0) AS pending,
+      coalesce(sum(CASE WHEN status = 'dead' THEN 1 ELSE 0 END), 0) AS dead
+      FROM pending_jobs WHERE queue = 'run_event' AND json_valid(payload) AND
+      (json_extract(payload, '$.resolution.runId') = ? OR
+       (json_extract(payload, '$.resolution.sessionId') = ? AND json_extract(payload, '$.resolution.projectId') = ?))`)
+    .get(run.id, run.sessionId, run.projectId) as { pending: number; dead: number };
+  return { items, invalidEnvelopes, queuePending: queue.pending, queueDead: queue.dead } satisfies UncoveredScan;
+}
+
+function loadRun(db: SqliteDb, projectSlug: string, runId: string) {
+  const row = db.raw
+    .prepare(`SELECT r.id, r.session_id, r.agent_type, r.project_id FROM runs r
+      JOIN projects p ON p.id = r.project_id WHERE r.id = ? AND p.slug = ?`)
+    .get(runId, projectSlug) as { id: string; session_id: string; agent_type: string; project_id: string } | undefined;
+  return row === undefined
+    ? null
+    : { id: row.id, sessionId: row.session_id, agentType: row.agent_type, projectId: row.project_id };
+}
+
+export function isMeaningful(items: readonly SnapshotEvidenceItem[]): boolean {
+  return items.some((item) => item.execution === 'succeeded' && MUTATING_TOOLS.has(item.tool));
+}
+
+/** Read-only: what is uncovered right now, and whether a snapshot is already open. Never advances anything. */
+export function checkpointStatus(db: SqliteDb, projectSlug: string, sourceRunId: string): CheckpointStatus | null {
+  const run = loadRun(db, projectSlug, sourceRunId);
+  if (run === null) return null;
+  const scan = scanUncovered(db, run);
+  const last = db.raw
+    .prepare(
+      "SELECT id FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'covered' ORDER BY resolved_at DESC, created_at DESC LIMIT 1",
+    )
+    .get(run.id) as { id: string } | undefined;
+  const open = db.raw
+    .prepare(
+      "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .get(run.id) as Record<string, unknown> | undefined;
+  return {
+    uncoveredCount: scan.items.length,
+    meaningful: isMeaningful(scan.items),
+    queuePending: scan.queuePending,
+    queueDead: scan.queueDead,
+    lastCoveredSnapshotId: last?.id ?? null,
+    openSnapshot: open === undefined ? null : rowToSnapshot(open),
+    bypassed: (
+      db.raw
+        .prepare(
+          "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'bypassed' ORDER BY created_at DESC, rowid DESC",
+        )
+        .all(run.id) as Array<Record<string, unknown>>
+    ).map((row) => {
+      const snap = rowToSnapshot(row);
+      return { snapshotId: snap.id, evidenceCount: snap.evidence.length };
+    }),
+  };
+}
+
+export type IssueResult =
+  | { readonly ok: true; readonly snapshot: SnapshotRecord; readonly reused: boolean }
+  | { readonly ok: false; readonly error: 'run_not_found' | 'nothing_uncovered' };
+
+/**
+ * Freeze the oldest bounded slice of uncovered evidence. Re-issuing with identical membership returns the
+ * same open snapshot (a stable authoring attempt), so repeated Stops cannot mint fresh retry budgets.
+ */
+export function issueSnapshot(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): IssueResult {
+  const run = loadRun(db, projectSlug, sourceRunId);
+  if (run === null) return { ok: false, error: 'run_not_found' };
+  const scan = scanUncovered(db, run);
+  if (scan.items.length === 0) return { ok: false, error: 'nothing_uncovered' };
+  const included = scan.items.slice(0, MAX_SNAPSHOT_EVENTS);
+  const digest = digestEvidence(included);
+  const open = db.raw
+    .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' AND evidence_digest = ?")
+    .get(run.id, digest) as Record<string, unknown> | undefined;
+  if (open !== undefined) return { ok: true, snapshot: rowToSnapshot(open), reused: true };
+  const predecessor = db.raw
+    .prepare('SELECT id FROM checkpoint_snapshots WHERE source_run_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(run.id) as { id: string } | undefined;
+  const omissions: SnapshotOmissions = {
+    queuePending: scan.queuePending,
+    queueDead: scan.queueDead,
+    remainingUncovered: scan.items.length - included.length,
+    invalidEnvelopes: scan.invalidEnvelopes,
+  };
+  const id = `ckpt_${randomUUID()}`;
+  db.raw
+    .prepare(`INSERT INTO checkpoint_snapshots
+      (id, project_id, source_run_id, predecessor_id, evidence_json, evidence_digest, omissions_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      id,
+      run.projectId,
+      run.id,
+      predecessor?.id ?? null,
+      JSON.stringify(included),
+      digest,
+      JSON.stringify(omissions),
+      Math.floor(now.getTime() / 1000),
+    );
+  const snapshot = readSnapshot(db, id);
+  if (snapshot === null) throw new Error('checkpoint snapshot was not readable after insert');
+  return { ok: true, snapshot, reused: false };
+}
+
+export type RequestResult =
+  | { readonly allowed: true; readonly attempt: number }
+  | { readonly allowed: false; readonly reason: 'exhausted' };
+
+function meaningfulItems(items: readonly SnapshotEvidenceItem[]) {
+  return items.filter((item) => item.execution === 'succeeded' && MUTATING_TOOLS.has(item.tool));
+}
+
+export interface AttemptState {
+  /** Snapshot id that opened this automatic-request attempt. */
+  readonly attemptId: string;
+  readonly used: number;
+  readonly bypassed: boolean;
+  readonly members: readonly SnapshotRecord[];
+}
+
+/**
+ * Attempt identity (automatic-request budget). A snapshot continues the previous attempt unless it contains a
+ * proven-successful mutation *observed after the previous request*. Read-only events, the author's own reads,
+ * and a late-delivered mutation (older hook receipt time, already accepted before that request) therefore
+ * cannot renew the budget; only genuinely new meaningful work opens a new attempt. Applies per source Run.
+ */
+export function resolveAttempt(db: SqliteDb, snapshot: SnapshotRecord): AttemptState {
+  const rows = (
+    db.raw
+      .prepare(
+        "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status != 'covered' AND attempt_id IS NOT NULL",
+      )
+      .all(snapshot.sourceRunId) as Array<Record<string, unknown>>
+  ).map(rowToSnapshot);
+  const previous = rows.reduce<SnapshotRecord | null>(
+    (best, row) => (best === null || (row.lastRequestAt ?? 0) > (best.lastRequestAt ?? 0) ? row : best),
+    null,
+  );
+  const threshold = previous?.lastRequestAt ?? null;
+  const hasNewMeaningfulWork =
+    threshold === null || meaningfulItems(snapshot.evidence).some((item) => (item.observedAtMs ?? 0) > threshold);
+  if (previous === null || previous.attemptId === null || hasNewMeaningfulWork)
+    return { attemptId: snapshot.id, used: 0, bypassed: false, members: [] };
+  const members = rows.filter((row) => row.attemptId === previous.attemptId);
+  return {
+    attemptId: previous.attemptId,
+    used: members.reduce((sum, row) => sum + row.attempts, 0),
+    bypassed: members.some((row) => row.status === 'bypassed'),
+    members,
+  };
+}
+
+/** Count one continuation request against the attempt this snapshot belongs to. */
+export function recordContinuationRequest(db: SqliteDb, snapshotId: string, now: Date = new Date()): RequestResult {
+  const snapshot = readSnapshot(db, snapshotId);
+  if (snapshot === null || snapshot.status !== 'issued') return { allowed: false, reason: 'exhausted' };
+  const attempt = resolveAttempt(db, snapshot);
+  const stamp = db.raw.prepare('UPDATE checkpoint_snapshots SET attempt_id = ? WHERE id = ? AND attempt_id IS NULL');
+  if (attempt.bypassed || attempt.used >= MAX_CONTINUATION_REQUESTS) {
+    stamp.run(attempt.attemptId, snapshotId);
+    return { allowed: false, reason: 'exhausted' };
+  }
+  db.raw
+    .prepare(
+      'UPDATE checkpoint_snapshots SET attempts = attempts + 1, attempt_id = ?, last_request_at = ? WHERE id = ?',
+    )
+    .run(attempt.attemptId, now.getTime(), snapshotId);
+  return { allowed: true, attempt: attempt.used + 1 };
+}
+
+/** Explicit, inspectable bypass (retry exhaustion or an authorized skip). Never counts as coverage. */
+export function bypassSnapshot(db: SqliteDb, snapshotId: string, now: Date): boolean {
+  return (
+    db.raw
+      .prepare(
+        "UPDATE checkpoint_snapshots SET status = 'bypassed', resolved_at = ? WHERE id = ? AND status = 'issued'",
+      )
+      .run(Math.floor(now.getTime() / 1000), snapshotId).changes > 0
+  );
+}
+
+export type AcknowledgeResult =
+  | { readonly ok: true; readonly snapshot: SnapshotRecord; readonly packContentDigest: string }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | 'snapshot_not_found'
+        | 'snapshot_not_open'
+        | 'pack_not_found'
+        | 'run_mismatch'
+        | 'manifest_mismatch'
+        | 'digest_mismatch'
+        | 'evidence_changed';
+    };
+
+/**
+ * Read the exact persisted pack back by id and acknowledge coverage only if it is this snapshot's pack:
+ * same source Run and project, a manifest naming this snapshot id and evidence digest, and every frozen
+ * evidence row still present with its frozen fingerprint. A returned pack id, HTTP 200 or an
+ * idempotent content hit does not satisfy this — the manifest must be in the persisted row.
+ */
+export function acknowledgeSnapshot(
+  db: SqliteDb,
+  input: { snapshotId: string; contextPackId: string; authorRunId: string | null },
+  now: Date,
+): AcknowledgeResult {
+  const snapshot = readSnapshot(db, input.snapshotId);
+  if (snapshot === null) return { ok: false, reason: 'snapshot_not_found' };
+  if (snapshot.status !== 'issued') {
+    // Retry after a crash between persist and acknowledgement lands here with the same pack: idempotent.
+    if (
+      snapshot.status === 'covered' &&
+      snapshot.contextPackId === input.contextPackId &&
+      snapshot.packContentDigest !== null
+    )
+      return { ok: true, snapshot, packContentDigest: snapshot.packContentDigest };
+    return { ok: false, reason: 'snapshot_not_open' };
+  }
+  const pack = db.raw
+    .prepare('SELECT id, run_id, project_id, content, meta FROM context_packs WHERE id = ?')
+    .get(input.contextPackId) as
+    | { id: string; run_id: string; project_id: string; content: string; meta: string | null }
+    | undefined;
+  if (pack === undefined) return { ok: false, reason: 'pack_not_found' };
+  if (pack.run_id !== snapshot.sourceRunId || pack.project_id !== snapshot.projectId)
+    return { ok: false, reason: 'run_mismatch' };
+  let manifest: { snapshotId?: unknown; evidenceDigest?: unknown } | undefined;
+  try {
+    manifest = (JSON.parse(pack.meta ?? '{}') as { checkpoint?: typeof manifest }).checkpoint;
+  } catch {
+    manifest = undefined;
+  }
+  if (manifest?.snapshotId !== snapshot.id || manifest.evidenceDigest !== snapshot.evidenceDigest)
+    return { ok: false, reason: 'manifest_mismatch' };
+  const current = db.raw
+    .prepare(
+      `SELECT id, tool_input FROM run_events WHERE run_id = ? AND id IN (${snapshot.evidence.map(() => '?').join(',')})`,
+    )
+    .all(snapshot.sourceRunId, ...snapshot.evidence.map((item) => item.id)) as Array<{
+    id: string;
+    tool_input: string;
+  }>;
+  const byId = new Map(current.map((row) => [row.id, sha256(row.tool_input)]));
+  if (snapshot.evidence.some((item) => byId.get(item.id) !== item.fingerprint))
+    return { ok: false, reason: 'evidence_changed' };
+  const packContentDigest = sha256(pack.content);
+  const changed = db.raw
+    .prepare(`UPDATE checkpoint_snapshots
+      SET status = 'covered', context_pack_id = ?, pack_content_digest = ?, author_run_id = ?, resolved_at = ?
+      WHERE id = ? AND status = 'issued'`)
+    .run(pack.id, packContentDigest, input.authorRunId, Math.floor(now.getTime() / 1000), snapshot.id).changes;
+  if (changed === 0) return { ok: false, reason: 'snapshot_not_open' };
+  const covered = readSnapshot(db, snapshot.id);
+  if (covered === null) return { ok: false, reason: 'snapshot_not_found' };
+  return { ok: true, snapshot: covered, packContentDigest };
+}
+
+export type StopPlan =
+  | { readonly action: 'none'; readonly why: 'not_meaningful' | 'nothing_uncovered' | 'bypassed' | 'run_not_found' }
+  | { readonly action: 'request'; readonly snapshot: SnapshotRecord; readonly attempt: number }
+  | { readonly action: 'bypass'; readonly snapshot: SnapshotRecord };
+
+/**
+ * Decide what a normal Stop should do for a source Run. Never waits on inference and never trusts the
+ * host's recursion flag: the per-snapshot request budget is the bound. A snapshot that exhausts it is
+ * explicitly bypassed, and the same evidence membership is not re-requested (the budget is keyed to the attempt identity (meaningful mutations), so unrelated evidence cannot reset it.
+ */
+export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): StopPlan {
+  const status = checkpointStatus(db, projectSlug, sourceRunId);
+  if (status === null) return { action: 'none', why: 'run_not_found' };
+  if (status.uncoveredCount === 0) return { action: 'none', why: 'nothing_uncovered' };
+  if (!status.meaningful) return { action: 'none', why: 'not_meaningful' };
+  const issued = issueSnapshot(db, projectSlug, sourceRunId, now);
+  if (!issued.ok)
+    return { action: 'none', why: issued.error === 'run_not_found' ? 'run_not_found' : 'nothing_uncovered' };
+  const before = resolveAttempt(db, issued.snapshot);
+  const requested = recordContinuationRequest(db, issued.snapshot.id, now);
+  if (!requested.allowed) {
+    // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
+    // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
+    for (const row of [...before.members, issued.snapshot])
+      if (row.status === 'issued') bypassSnapshot(db, row.id, now);
+    return before.bypassed ? { action: 'none', why: 'bypassed' } : { action: 'bypass', snapshot: issued.snapshot };
+  }
+  return { action: 'request', snapshot: issued.snapshot, attempt: requested.attempt };
+}
+
+export function stopContinuationReason(snapshot: SnapshotRecord, attempt: number): string {
+  return (
+    `Coodra checkpoint (request ${attempt} of ${MAX_CONTINUATION_REQUESTS}): ${snapshot.evidence.length} item(s) of ` +
+    'session work are not yet covered by a saved Context Pack. Before stopping: (1) call coodra__checkpoint_snapshot ' +
+    `with action "status" for this Run to get the frozen event ids; (2) read them with coodra__read_run_evidence ` +
+    '(eventIds, up to 50 per call); (3) write a recap that preserves findings, failed attempts, verification and ' +
+    'unfinished work, and label unconfirmed choices as candidates; (4) call coodra__save_context_pack with ' +
+    `meta.checkpoint { snapshotId: "${snapshot.id}", evidenceDigest: "${snapshot.evidenceDigest}" }. ` +
+    'Do not claim coverage unless the save response reports checkpoint.covered true.'
+  );
+}
+
+/**
+ * PreCompact is nonblocking: it never requires model authoring (a blocked compaction during context-limit
+ * recovery fails the user's request). It only freezes the pending state so it stays discoverable afterwards.
+ */
+export function freezeForCompaction(
+  db: SqliteDb,
+  projectSlug: string,
+  sourceRunId: string,
+  now: Date,
+): SnapshotRecord | null {
+  const status = checkpointStatus(db, projectSlug, sourceRunId);
+  if (status === null || !status.meaningful) return null;
+  const issued = issueSnapshot(db, projectSlug, sourceRunId, now);
+  return issued.ok ? issued.snapshot : null;
+}
+
+/** Text for SessionStart / post-compaction restore: open (neither covered nor bypassed) snapshots in this project. */
+export function pendingCheckpointNote(db: SqliteDb, projectSlug: string): string | null {
+  const rows = db.raw
+    .prepare(`SELECT s.* FROM checkpoint_snapshots s JOIN projects p ON p.id = s.project_id
+      WHERE p.slug = ? AND s.status = 'issued' ORDER BY s.created_at DESC, s.rowid DESC LIMIT 20`)
+    .all(projectSlug) as Array<Record<string, unknown>>;
+  // Newest open snapshot per source Run only.
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const row of rows.map(rowToSnapshot)) {
+    if (seen.has(row.sourceRunId)) continue;
+    seen.add(row.sourceRunId);
+    if (lines.length >= 3) break;
+    lines.push(
+      `- Run \`${row.sourceRunId}\`: ${row.evidence.length} evidence item(s) not yet covered by a saved checkpoint.`,
+    );
+  }
+  if (lines.length === 0) return null;
+  return [
+    'Interrupted checkpoint capture (Coodra). Work from these earlier Runs has no validated checkpoint Context Pack:',
+    ...lines,
+    'To finish one: call coodra__checkpoint_snapshot (action "issue", sourceRunId = that Run), read the events with',
+    'coodra__read_run_evidence, then coodra__save_context_pack with meta.checkpoint exactly as returned in saveWith.',
+    'Do not treat this as covered until the save response reports checkpoint.covered true. Ignore it if unrelated.',
+  ].join('\n');
+}

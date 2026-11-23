@@ -16,6 +16,8 @@ export interface CoodraProjectConfig {
   readonly workflowPolicy: WorkflowPolicy;
   /** Kept unknown so invalid capture configuration omits content, not project identity. */
   readonly capture?: unknown;
+  /** Kept unknown; invalid checkpoint configuration resolves to `off`. */
+  readonly checkpoint?: unknown;
 }
 
 export async function readCoodraProjectConfig(startCwd: string | undefined): Promise<CoodraProjectConfig | null> {
@@ -31,6 +33,7 @@ export async function readCoodraProjectConfig(startCwd: string | undefined): Pro
           projectSlug: parsed.data.projectSlug,
           workflowPolicy: parseWorkflowPolicy(parsed.data.workflowPolicy),
           capture: parsed.data.capture,
+          checkpoint: (parsed.data as Record<string, unknown>).checkpoint,
         };
       }
     } catch {

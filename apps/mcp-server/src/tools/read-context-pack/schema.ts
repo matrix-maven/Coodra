@@ -74,6 +74,7 @@ const foundBranch = z
         affectedFiles: z.array(z.string()).optional(),
         testStatus: z.enum(['pass', 'fail', 'skip', 'unknown']).optional(),
         openTodos: z.array(z.string()).optional(),
+        checkpoint: z.object({ snapshotId: z.string(), evidenceDigest: z.string() }).strict().optional(),
       })
       .strict()
       .nullable(),

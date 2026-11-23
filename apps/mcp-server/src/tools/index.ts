@@ -4,6 +4,7 @@ import type { GraphRefreshWorkerHandle } from '@coodra/lifecycle';
 
 import type { ToolRegistry } from '../framework/tool-registry.js';
 import { createCheckPolicyToolRegistration } from './check-policy/manifest.js';
+import { createCheckpointSnapshotToolRegistration } from './checkpoint-snapshot/manifest.js';
 import { createGetRecipeToolRegistration } from './get-recipe/manifest.js';
 import { createGetRecipeFileToolRegistration } from './get-recipe-file/manifest.js';
 import { createGetRunIdToolRegistration } from './get-run-id/manifest.js';
@@ -80,6 +81,7 @@ export function registerAllTools(registry: ToolRegistry, deps: RegisterAllToolsD
   registry.register(createRecordDecisionToolRegistration({ db: deps.db }));
   registry.register(createQueryRunHistoryToolRegistration({ db: deps.db }));
   registry.register(createReadRunEvidenceToolRegistration({ db: deps.db, mode: deps.mode }));
+  registry.register(createCheckpointSnapshotToolRegistration({ db: deps.db, mode: deps.mode }));
   registry.register(createCheckPolicyToolRegistration({ db: deps.db }));
   // Slice 4 (2026-05-03 audit): cross-session decisions read-path. Closes
   // the gap that record_decision wrote rows nothing in the 9-tool surface

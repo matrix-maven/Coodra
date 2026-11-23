@@ -532,6 +532,7 @@ const DEPENDENT_PROJECT_TABLES = [
   'audit_events',
   'memory_access_events',
   'native_telemetry_events',
+  'checkpoint_snapshots',
   'memory_access_daily',
   'memory_cohorts',
   'control_attestations',

@@ -4,8 +4,10 @@ export {
   captureLifecycleEvidence,
   capturePolicySchema,
   captureValue,
+  checkpointPolicySchema,
   type LifecycleEvidence,
   lifecycleEvidenceSchema,
+  resolveCheckpointPolicy,
 } from './capture.js';
 export { type BaseEnv, baseEnvSchema, loadBaseEnv, parseEnv } from './config.js';
 export {
