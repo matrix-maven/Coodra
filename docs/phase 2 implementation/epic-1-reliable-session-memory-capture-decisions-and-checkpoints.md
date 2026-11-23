@@ -36,6 +36,25 @@ Acceptance cases (table under "Acceptance evidence to collect") against live evi
 
 Enabling it (local solo only): add `"checkpoint": { "stop": "request" }` to `.coodra/config.json` **and** use plugin hooks that forward `tool_response.type` and `tool_response.filePath` (see Revision 3). To disable, remove the key or set `"off"`; the old Claude compaction blocker does not come back.
 
+## Jira delivery breakdown — 23 November 2026
+
+[COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104) is **In Progress**, per the user's confirmed instruction. Created and read back ten child Stories: five scoped local implementation stories are Done; five acceptance/parity follow-ups are To Do. A Done child does not imply full Epic 1 acceptance, deployment, or cross-harness parity.
+
+| Story | Outcome | Status |
+| --- | --- | --- |
+| [COOD-126](https://matrixmaven.atlassian.net/browse/COOD-126) | Prove main-agent checkpoint capture on pinned Claude Code | Done |
+| [COOD-127](https://matrixmaven.atlassian.net/browse/COOD-127) | Capture and read privacy-gated evidence with source task bindings locally | Done |
+| [COOD-128](https://matrixmaven.atlassian.net/browse/COOD-128) | Persist validated Stop checkpoints with bounded retries locally | Done |
+| [COOD-129](https://matrixmaven.atlassian.net/browse/COOD-129) | Recover incomplete checkpoints and keep Claude compaction nonblocking | Done |
+| [COOD-130](https://matrixmaven.atlassian.net/browse/COOD-130) | Preserve reported Decision provenance without invented endorsement locally | Done |
+| [COOD-131](https://matrixmaven.atlassian.net/browse/COOD-131) | Complete remaining pinned Claude Code checkpoint acceptance cases | To Do |
+| [COOD-132](https://matrixmaven.atlassian.net/browse/COOD-132) | Verify delegated checkpoint authors and source task attribution live | To Do |
+| [COOD-133](https://matrixmaven.atlassian.net/browse/COOD-133) | Support team/Postgres checkpoints and safe memory synchronization | To Do |
+| [COOD-134](https://matrixmaven.atlassian.net/browse/COOD-134) | Implement and verify Codex checkpoint compatibility | To Do |
+| [COOD-135](https://matrixmaven.atlassian.net/browse/COOD-135) | Validate faithful Decision capture under existing permissions end to end | To Do |
+
+Each story preserves acceptance boundaries and evidence/unknowns. COOD-106 retains full Decision authority/version lifecycle, human web/cloud views and Work Pack specification reconciliation; COOD-135 consumes that contract without duplicating ownership. COOD-117's observability work remains separate. No assignee, sprint or release date was set. Jira descriptions retain the original planning snapshot below a current delivery overview.
+
 ## Revision 1 — capture and evidence-read foundation, 23 November 2026
 
 Implemented locally on `codex/cood-104-session-checkpoints` after the first boundary below was presented. This is the independent capture/read prerequisite; **Stop checkpoint coordination, server-issued coverage snapshots, checkpoint saves/recovery and pinned live harness validation are not implemented by this increment.** No installed runtime was changed.
