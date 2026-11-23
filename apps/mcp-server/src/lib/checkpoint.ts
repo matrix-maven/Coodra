@@ -188,11 +188,14 @@ export function checkpointStatus(db: SqliteDb, projectSlug: string, sourceRunId:
       "SELECT id FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'covered' ORDER BY resolved_at DESC, created_at DESC LIMIT 1",
     )
     .get(run.id) as { id: string } | undefined;
-  const open = db.raw
-    .prepare(
-      "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' ORDER BY created_at DESC, id DESC LIMIT 1",
-    )
-    .get(run.id) as Record<string, unknown> | undefined;
+  const covered = coveredIds(db, run.id);
+  const open = (
+    db.raw
+      .prepare(
+        "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' ORDER BY created_at DESC, id DESC",
+      )
+      .all(run.id) as Array<Record<string, unknown>>
+  ).find((row) => rowToSnapshot(row).evidence.some((item) => !covered.has(item.id)));
   return {
     uncoveredCount: scan.items.length,
     meaningful: isMeaningful(scan.items),
@@ -424,6 +427,34 @@ export type StopPlan =
  * host's recursion flag: the per-snapshot request budget is the bound. A snapshot that exhausts it is
  * explicitly bypassed, and the same evidence membership is not re-requested (the budget is keyed to the attempt identity (meaningful mutations), so unrelated evidence cannot reset it.
  */
+/**
+ * Evidence is persisted by an asynchronous outbox, so a Stop that follows a PostToolUse by milliseconds can see
+ * "nothing meaningful" while the proof is still queued (observed live on Claude Code 2.1.330: a quiet Stop right
+ * after a successful Write). Wait, bounded, for this Run's queued evidence to land before deciding. Never waits
+ * on inference; on timeout the evidence stays queued and is picked up by a later snapshot.
+ */
+export async function awaitPendingEvidence(
+  db: SqliteDb,
+  projectSlug: string,
+  sourceRunId: string,
+  options: {
+    readonly maxMs?: number;
+    readonly intervalMs?: number;
+    readonly sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<{ readonly waitedMs: number; readonly stillPending: number }> {
+  const maxMs = options.maxMs ?? 3000;
+  const intervalMs = options.intervalMs ?? 100;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let waited = 0;
+  for (;;) {
+    const pending = checkpointStatus(db, projectSlug, sourceRunId)?.queuePending ?? 0;
+    if (pending === 0 || waited >= maxMs) return { waitedMs: waited, stillPending: pending };
+    await sleep(intervalMs);
+    waited += intervalMs;
+  }
+}
+
 export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): StopPlan {
   const status = checkpointStatus(db, projectSlug, sourceRunId);
   if (status === null) return { action: 'none', why: 'run_not_found' };
@@ -481,13 +512,21 @@ export function pendingCheckpointNote(db: SqliteDb, projectSlug: string): string
   // Newest open snapshot per source Run only.
   const seen = new Set<string>();
   const lines: string[] = [];
+  const coveredByRun = new Map<string, Set<string>>();
   for (const row of rows.map(rowToSnapshot)) {
     if (seen.has(row.sourceRunId)) continue;
+    let covered = coveredByRun.get(row.sourceRunId);
+    if (covered === undefined) {
+      covered = coveredIds(db, row.sourceRunId);
+      coveredByRun.set(row.sourceRunId, covered);
+    }
+    // A later snapshot can cover a superset of an older open one (observed live after an interruption plus a
+    // resumed session). Only evidence that is still uncovered counts; a fully covered leftover is not recovery work.
+    const remaining = row.evidence.filter((item) => !covered.has(item.id)).length;
+    if (remaining === 0) continue;
     seen.add(row.sourceRunId);
     if (lines.length >= 3) break;
-    lines.push(
-      `- Run \`${row.sourceRunId}\`: ${row.evidence.length} evidence item(s) not yet covered by a saved checkpoint.`,
-    );
+    lines.push(`- Run \`${row.sourceRunId}\`: ${remaining} evidence item(s) not yet covered by a saved checkpoint.`);
   }
   if (lines.length === 0) return null;
   return [

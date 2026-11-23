@@ -72,9 +72,15 @@ export function adaptClaudeCode(payload: ClaudeCodeHookPayload, options: AdaptCl
       if (response.is_error === true) event.executionStatus = 'failed';
       else if (
         event.executionStatus !== 'failed' &&
-        payload.tool_name === 'Write' &&
-        (response.type === 'create' || response.type === 'update') &&
-        typeof response.filePath === 'string'
+        typeof response.filePath === 'string' &&
+        response.filePath.length > 0 &&
+        !response.filePath.startsWith('${') &&
+        // Observed live on Claude Code 2.1.330: Write responds {type: 'create'|'update', filePath, ...};
+        // Edit responds {filePath, oldString, newString, structuredPatch, ...} with no `type`. Failures arrive as
+        // PostToolUseFailure, so a PostToolUse response naming the edited file is the proof for Edit. MultiEdit
+        // and NotebookEdit response shapes are not yet observed, so they stay `unknown`.
+        ((payload.tool_name === 'Write' && (response.type === 'create' || response.type === 'update')) ||
+          payload.tool_name === 'Edit')
       ) {
         event.executionStatus = 'succeeded';
       }

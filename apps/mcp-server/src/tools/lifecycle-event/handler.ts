@@ -53,6 +53,7 @@ import type { IdempotencyKey } from '../../framework/idempotency.js';
 import type { RunRecordResult, ToolContext } from '../../framework/tool-context.js';
 import { getActorIdentity } from '../../lib/actor-identity.js';
 import {
+  awaitPendingEvidence,
   freezeForCompaction,
   pendingCheckpointNote,
   planStopCheckpoint,
@@ -1223,6 +1224,12 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       deps.db.kind === 'sqlite' &&
       resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
     ) {
+      const drained = await awaitPendingEvidence(deps.db, projectSlug, runId);
+      if (drained.stillPending > 0)
+        logger.warn(
+          { event: 'checkpoint_stop_evidence_still_pending', runId, ...drained },
+          'Stop evaluated with queued evidence still undrained; it stays uncovered for a later snapshot',
+        );
       const plan = planStopCheckpoint(deps.db, projectSlug, runId, ctx.now());
       if (plan.action === 'request') {
         permissionDecision = 'deny';

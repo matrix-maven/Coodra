@@ -8,9 +8,14 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 - **Claude Code compaction is no longer blocked by Coodra's "Decisions but no Context Pack" rule, regardless of the `checkpoint` setting.** Blocking `PreCompact` during context-limit error recovery makes the user's request fail, and `trigger: "auto"` cannot tell that case from proactive compaction. Other harnesses keep the old one-time nudge. Setting `checkpoint.stop` to `off` (the default) disables automatic checkpoint requests only; it does not restore the old blocker.
 
+### Fixed
+
+- **Claude Code plugin hooks now forward `tool_response.type` and `tool_response.filePath`.** Without them no tool result could be proven successful, so checkpoint requests could never fire. `Edit` results are now recognised as successful mutations (`MultiEdit` and `NotebookEdit` are not yet). Reinstall or update the plugin hooks to pick this up.
+- **Stop now waits briefly for queued evidence** before deciding whether a checkpoint is needed, and fully covered leftover snapshots no longer produce recovery notes.
+
 ### Added
 
-- **Experimental, unverified checkpoint coverage (COOD-104).** Server-issued evidence snapshots (`checkpoint_snapshots`, new migration), a `checkpoint_snapshot` tool, `save_context_pack` `meta.checkpoint` readback validation, and an opt-in `checkpoint: { "stop": "request" }` project setting that asks the agent for a checkpoint on Stop (bounded retries, explicit bypass) and surfaces interrupted capture at SessionStart. Off by default. Verified only against synthetic fixtures; live Claude Code behavior (Stop continuation, post-compaction delivery) has not been observed. Local solo SQLite only.
+- **Experimental, unverified checkpoint coverage (COOD-104).** Server-issued evidence snapshots (`checkpoint_snapshots`, new migration), a `checkpoint_snapshot` tool, `save_context_pack` `meta.checkpoint` readback validation, and an opt-in `checkpoint: { "stop": "request" }` project setting that asks the agent for a checkpoint on Stop (bounded retries, explicit bypass) and surfaces interrupted capture at SessionStart. Off by default. Local solo SQLite only. A pinned live run on Claude Code 2.1.330 (`-p`, one model) observed Stop continuation, save/readback, interruption recovery, retry exhaustion and manual compaction; automatic compaction, interactive sessions and delegation are unverified.
 
 ## [0.5.14] - 2026-08-20
 

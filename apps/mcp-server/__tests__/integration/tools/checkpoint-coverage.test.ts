@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { migrateSqlite, type SqliteHandle } from '@coodra/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolRegistry } from '../../../src/framework/tool-registry.js';
-import { MAX_CONTINUATION_REQUESTS, recordContinuationRequest } from '../../../src/lib/checkpoint.js';
+import {
+  awaitPendingEvidence,
+  MAX_CONTINUATION_REQUESTS,
+  recordContinuationRequest,
+} from '../../../src/lib/checkpoint.js';
 import { createContextPackStore } from '../../../src/lib/context-pack.js';
 import { createDbClient } from '../../../src/lib/db.js';
 import { createRunRecorder } from '../../../src/lib/run-recorder.js';
@@ -226,6 +230,27 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect((await stopOut())?.reason).toContain('request 1 of 2');
     });
 
+    it('waits for queued evidence so a Stop right after a PostToolUse is not silently quiet (observed live)', async () => {
+      await write('w1');
+      // Not drained yet: the proof is still in the outbox when Stop arrives.
+      setTimeout(() => void drainOutbox(db), 150);
+      const out = await stopOut();
+      expect(out?.decision).toBe('block');
+      expect(out?.reason).toContain('request 1 of 2');
+    });
+
+    it('bounds the wait: evidence that never drains stays pending and the Stop is allowed', async () => {
+      await write('w1');
+      const waited = await awaitPendingEvidence(db, slug, runId, { maxMs: 200, intervalMs: 50 });
+      expect(waited.waitedMs).toBe(200);
+      expect(waited.stillPending).toBeGreaterThan(0);
+      await drainOutbox(db);
+      expect(await awaitPendingEvidence(db, slug, runId, { maxMs: 200, intervalMs: 50 })).toEqual({
+        waitedMs: 0,
+        stillPending: 0,
+      });
+    });
+
     it('stays quiet without meaningful work, after coverage, and for repeated Stops', async () => {
       await fire('PostToolUse', { tool_name: 'Read', tool_use_id: 'r1', tool_response: 'x' });
       await drainOutbox(db);
@@ -287,6 +312,25 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(JSON.stringify((await fire('SessionStart', { source: 'compact' })).hookOutput)).not.toContain(
         'Interrupted checkpoint capture',
       );
+    });
+
+    it('an older open snapshot fully covered by a later one is not recovery work (observed live)', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      const older = await snapshot('issue');
+      // Interrupted: never saved. The resumed session adds work, so a larger snapshot is issued and covered.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      const newer = await snapshot('issue');
+      expect(newer.snapshot.snapshotId).not.toBe(older.snapshot.snapshotId);
+      expect((await save('superset recap', newer.saveWith.checkpoint)).checkpoint.covered).toBe(true);
+      const leftover = db.raw
+        .prepare('SELECT status FROM checkpoint_snapshots WHERE id = ?')
+        .get(older.snapshot.snapshotId) as { status: string };
+      expect(leftover.status).toBe('issued');
+      expect(JSON.stringify((await fire('SessionStart')).hookOutput)).not.toContain('Interrupted checkpoint capture');
+      expect((await snapshot('status')).openSnapshot ?? null).toBeNull();
     });
 
     it('a late-delivered, already-accepted mutation does not renew the budget', async () => {

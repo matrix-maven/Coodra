@@ -727,6 +727,12 @@ function mcpLifecycleHook(timeout: number): unknown {
         last_assistant_message: placeholder('last_assistant_message'),
         trigger: placeholder('trigger'),
         tool_error: placeholder('tool_error'),
+        // Success proof for checkpoint coverage (observed live, Claude Code 2.1.330). Only the two scalar fields
+        // the adapter needs; never the full response (Edit's structuredPatch carries file content).
+        tool_response: {
+          type: placeholder('tool_response.type'),
+          filePath: placeholder('tool_response.filePath'),
+        },
         error_type: placeholder('error_type'),
         error_message: placeholder('error_message'),
         tool_input: {

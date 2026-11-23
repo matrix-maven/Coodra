@@ -20,6 +20,19 @@ describe('lifecycle evidence capture', () => {
     expect(event({ tool_response: { is_error: true } }).executionStatus).toBe('failed');
     expect(event({ tool_response: 'arbitrary text' }).executionStatus).toBe('unknown');
     expect(event({ tool_name: 'Bash', tool_response: { stdout: 'ok' } }).executionStatus).toBe('unknown');
+    // Real Edit response shape (Claude Code 2.1.330): filePath without `type`.
+    expect(event({ tool_name: 'Edit', tool_response: { filePath: '/project/src/example.ts' } }).executionStatus).toBe(
+      'succeeded',
+    );
+    // An unresolved hook placeholder is not proof.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    expect(event({ tool_name: 'Edit', tool_response: { filePath: '${tool_response.filePath}' } }).executionStatus).toBe(
+      'unknown',
+    );
+    expect(event({ tool_name: 'Edit', tool_response: { filePath: '' } }).executionStatus).toBe('unknown');
+    expect(event({ tool_name: 'MultiEdit', tool_response: { filePath: '/project/a.ts' } }).executionStatus).toBe(
+      'unknown',
+    );
     const failed = event({ hook_event_name: 'PostToolUseFailure', tool_error: 'failed', tool_response: undefined });
     expect(failed.executionStatus).toBe('failed');
     expect(failed.toolResult).toBe('failed');

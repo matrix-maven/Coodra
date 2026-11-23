@@ -2,6 +2,40 @@
 
 Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
 
+## Current state at a glance (23 November 2026)
+
+Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). **Revision 3 fixes are uncommitted** in the working tree. Nothing is pushed or deployed. Epic 1 is **not complete**.
+
+| Area | Status |
+| --- | --- |
+| Privacy-gated capture, durable acceptance, bounded evidence reads (`read_run_evidence`) | Implemented; fixture-tested; live capture observed on Claude Code 2.1.330 (Revision 3) |
+| Server-issued snapshots, identity-based coverage, exact-pack readback (`checkpoint_snapshot`, `save_context_pack` `meta.checkpoint`) | Implemented; fixture-tested; live save/readback observed (Write and Edit) |
+| Opt-in Stop request (`checkpoint.stop: "request"`, default `off`) | Implemented; live continuation observed on 2.1.330 `-p`, one model |
+| Retry budget, explicit bypass, resume | Implemented; live exhaustion to bypass observed |
+| Interruption recovery | Implemented; live recovery through `UserPromptSubmit` observed |
+| Compaction | Claude Code `PreCompact` never blocks regardless of setting; **manual** compaction observed live; automatic/error-recovery compaction not observed |
+| Delegation to a subagent / distinct author identity | **Not done.** Main-agent fallback only; `author_run_id` equals the source Run |
+| Source-time Work Pack attribution | **Not done** (membership recorded as `unknown`) |
+| Decision provenance contract (Epic 3 minimum) | **Not done** |
+| Postgres/team parity, other harnesses | **Not done** (tools return `unsupported_storage`; non-Claude hosts keep the old nudge) |
+
+Acceptance cases (table under "Acceptance evidence to collect") against live evidence:
+
+| Case | Live status |
+| --- | --- |
+| Meaningful work, normal Stop | Passed (main-agent fallback) |
+| No new meaningful work | Passed |
+| Existing checkpoint, later work | Fixture only. Live, a resumed session carried the interrupted attempt's budget (request 2 of 2); later work after a covered checkpoint in the same Run was not run live |
+| Late/pending evidence | The Stop-versus-outbox race was found live and fixed; old-timestamp late delivery is fixture only |
+| Failed save / unavailable delegation | Retry exhaustion to bypass observed live; rejected enqueue, temporary save failure and unavailable delegation are fixture only |
+| Interruption/recovery | Passed for kill-before-save and next-session recovery; kill-after-save-before-acknowledge is fixture only |
+| Compaction near limit | Manual only; automatic/error-recovery not observed |
+| Task association and identity | Not done |
+| Privacy and scope | Fixture only (live runs used permitted fixture content) |
+| Store/read/sync compatibility | SQLite only; Postgres/sync unverified |
+
+Enabling it (local solo only): add `"checkpoint": { "stop": "request" }` to `.coodra/config.json` **and** use plugin hooks that forward `tool_response.type` and `tool_response.filePath` (see Revision 3). To disable, remove the key or set `"off"`; the old Claude compaction blocker does not come back.
+
 ## Revision 1 — capture and evidence-read foundation, 23 November 2026
 
 Implemented locally on `codex/cood-104-session-checkpoints` after the first boundary below was presented. This is the independent capture/read prerequisite; **Stop checkpoint coordination, server-issued coverage snapshots, checkpoint saves/recovery and pinned live harness validation are not implemented by this increment.** No installed runtime was changed.
@@ -62,6 +96,52 @@ Following the Codex review of the Stop coordinator:
 Not yet done: the pinned live matrix, delegation/separate author identity, source-time Work Pack attribution, Decision provenance, Postgres parity, and non-Claude hosts. Whether Claude Code honors SessionStart context after compaction is documentation-derived, not observed.
 
 Known limits: snapshot authoring identity (`author_run_id`) records the saving Run, so a distinct delegated-author identity is not yet separated from the source; the 200-event bound leaves the remainder uncovered for a later snapshot; fingerprints cover the stored privacy-processed row, not any external content; coverage means evidence was presented and referenced, not understood. Next: Stop coordinator behind an opt-in project setting driven by the pinned live matrix, PreCompact coordination, recovery surfacing at SessionStart, then source-time binding and Decision provenance.
+
+## Revision 3 — pinned live Claude Code matrix, 23 November 2026
+
+**Live observations only, and only for the configuration below.** Synthetic-fixture results above are not repeated here. Raw run files (stream-json, hook payload log, isolated database) were kept in the session scratchpad and are not committed.
+
+### Pinned configuration
+
+| Item | Value |
+| --- | --- |
+| Host | Claude Code **2.1.330**, the executable bundled with the Claude desktop app (`~/Library/Application Support/Claude/claude-code/2.1.330/…/claude.app/Contents/MacOS/claude`). `/opt/homebrew/bin/claude` does not exist on this machine. |
+| Launch mode | `claude -p` (non-interactive), `--setting-sources project`, `--strict-mcp-config`, `--permission-mode acceptEdits`, `--allowedTools "mcp__coodra__*"`, `--output-format stream-json --verbose --include-hook-events`, model `claude-sonnet-5-5`, one session per run (`--resume` where stated) |
+| Coodra | Repository HEAD `cb1c190` plus the uncommitted fixes listed under "Defects found live"; `apps/mcp-server/dist` rebuilt from source before the runs (the previous `dist` was a stale August build) |
+| MCP transport | stdio, one server process per Claude session (as the shipped plugin does), isolated `COODRA_HOME`, fresh SQLite database, `COODRA_MODE=solo` |
+| Hooks | Project-scoped `mcp_tool` hooks copied from the installed plugin 0.5.14 hook template, server renamed to the isolated one, **plus** `tool_response.type` / `tool_response.filePath` placeholders (see defect 1). A raw-stdin `command` hook logged every payload for ground truth. |
+| Project | Throwaway git repository with `.coodra/config.json` `{ "projectSlug": "live-matrix", "checkpoint": { "stop": "request" } }` |
+
+An HTTP-transport daemon was tried first and abandoned: the daemon binds a single MCP session, so only the first Claude run could initialize and later runs reported `MCP server 'coodra' not connected`. That is a property of the HTTP daemon's single-transport design, not of the checkpoint code; the shipped plugin uses stdio.
+
+### Results
+
+| Case | Observed live | Verdict |
+| --- | --- | --- |
+| Meaningful work, normal Stop (`Write`) | Stop returned `decision: block` with the checkpoint reason; the host **continued** the same turn; the main agent called `checkpoint_snapshot`, `read_run_evidence`, `save_context_pack`; the response reported `checkpoint.covered: true`. Independent DB readback: snapshot `covered`, pack `meta.checkpoint` carries the snapshot id and evidence digest, Run still `in_progress`. | Passed (main-agent fallback only) |
+| Same, with `Edit` | Initially quiet (defect 2). After the fix: block, continuation, covered pack, Run active. | Passed after fix |
+| No new meaningful work | Read-only/brief sessions and the Stop after a covered save returned a plain allow; no request or pack. | Passed |
+| Interruption before save | The `claude` process was killed immediately after the block. Snapshot stayed `issued`, attempts 1, no pack, Run `in_progress`. | Passed |
+| Recovery in a new session | A fresh session received the interrupted-Run note through `UserPromptSubmit` additional context; when asked, it issued, read, saved and got `covered: true`. The saving session was a different Run from the source. | Passed; see author identity limit |
+| Retry exhaustion | An agent told to ignore the hook was asked twice, then allowed to stop. Snapshot `bypassed`, attempts 2, no pack, no loop. | Passed |
+| Manual compaction (`/compact` on a resumed session) | Real event order: `PreCompact` (trigger `manual`) → `SessionStart` (source `compact`) → `PostCompact`. Compaction was **not blocked**. The `SessionStart(compact)` response carried the pending-checkpoint note, and the first prompt afterwards received it again through `UserPromptSubmit`. The agent was then asked to stop, hit request 2 of 2 (the interrupted attempt's budget carried over), and saved a covered checkpoint. | Passed for manual compaction |
+
+### Defects found live (fixed, with regression tests)
+
+1. **The shipped plugin hook template dropped `tool_response`.** Every live `PostToolUse` was stored with `executionStatus: unknown`, so the Stop coordinator could never see a proven mutation and would have stayed silent in real use while every synthetic test passed. The template now forwards only `tool_response.type` and `tool_response.filePath` (not the full response; `Edit`'s `structuredPatch` contains file content). **Existing installations need the updated plugin hooks** before the setting does anything.
+2. **`Edit` was never recognised as a successful mutation.** The real `Edit` response is `{filePath, oldString, newString, structuredPatch, …}` with no `type`. The adapter now accepts a `PostToolUse` `Edit` response that names the file (failures arrive as `PostToolUseFailure`) and rejects empty or unresolved-placeholder paths. `MultiEdit` and `NotebookEdit` response shapes were not observed and stay `unknown`.
+3. **Stop raced the evidence outbox.** A Stop arriving soon after a `PostToolUse` saw only persisted rows, found nothing meaningful and allowed the stop (reproduced once, then fixed). Stop now waits, bounded at 3 s, for this Run's queued evidence to drain; on timeout it logs a warning and the evidence stays uncovered for a later snapshot.
+4. **A superseded open snapshot kept nagging.** After an interruption plus a resumed session, a later snapshot covered a superset of an older open one, yet the older one still produced recovery notes. Notes and `status.openSnapshot` now count only evidence not yet covered by identity. The older row stays `issued` in the table; it is not relabelled.
+5. Two boot integration tests asserted 26 tools against a stale build; the rebuilt binary exposes 28 (`read_run_evidence`, `checkpoint_snapshot`).
+
+### Not observed, so not claimed
+
+- **Automatic and error-recovery compaction.** Only `trigger: manual` was observed. `trigger: auto` ordering and behaviour near the context limit are unverified.
+- **Interactive (TUI) sessions.** All runs were `-p`. In `-p`, `mcp_tool` hooks are **not available** for the first `SessionStart` (`no MCP client context`) on startup and resume; they were available for `SessionStart(source=compact)`. Recovery therefore relied on `UserPromptSubmit` here. Whether interactive startup delivers the `SessionStart` note is unverified.
+- **Delegation.** Only the main-agent fallback was exercised. No subagent authoring, no distinct author identity: `author_run_id` equals the source Run even when a different session saved the pack.
+- **Late-arriving old-timestamp evidence, concurrent authors, and `MultiEdit`/`NotebookEdit`/shell mutations** were covered by fixtures only.
+- **Other harnesses, Postgres/team mode, and any model other than `claude-sonnet-5-5`.** One model and one run per case; no repetition statistics. The Stop-race defect was intermittent, so the other cases passing once does not rule out timing issues.
+- Coverage means evidence was presented and referenced. These runs did not judge the quality of the authored packs.
 
 ## Initial assessment on 23 November 2026 (before coding)
 
@@ -142,7 +222,7 @@ Until the structural contract is safely supported through record/read/sync, keep
 
 ## Acceptance evidence to collect
 
-All full checkpoint cases below remain **pending**, including invocation and result. Revision 1 has synthetic capture/read/privacy/failure tests only; those do not close this matrix. Use an isolated fixture, permitted payloads and exact DB/pack-ID readback. Preserve redacted evidence/version/configuration with each result; synthetic fixtures and live observations must be identified separately.
+Live status per case is in the 'Current state at a glance' section and the Revision 3 section; cases not marked passed there remain **pending**. Revision 1 has synthetic capture/read/privacy/failure tests only; those do not close this matrix. Use an isolated fixture, permitted payloads and exact DB/pack-ID readback. Preserve redacted evidence/version/configuration with each result; synthetic fixtures and live observations must be identified separately.
 
 | Case | Required observation |
 | --- | --- |
@@ -176,7 +256,7 @@ COOD-117 consumes Epic 1 attempt/snapshot/persisted-result evidence for observab
 
 ## Next implementation step
 
-Pin an available Claude Code executable/surface and run the isolated Stop/output/delegation/compaction feasibility matrix against Revision 1. Privacy-before-queue, durable acceptance and bounded exact-evidence reads now have fixture-backed implementations. Next, establish server-issued snapshot identity and checkpoint save/readback validation, preserve active Run lifecycle on checkpoint saves, then integrate the demonstrated Stop continuation/main-agent fallback. Add recovery, source-time bindings and the minimum Epic 3 Decision provenance contract within their owning outcome boundaries. Final payload/output mapping and continuation behavior follow the observed pinned-host result. Do not mark Epic 1 complete from the baseline tests, evidence-reader success or a saved recap.
+Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host. Remaining, in this order: (1) commit the Revision 3 fixes; (2) observe **automatic** compaction and an **interactive** session on the pinned host; (3) delegation to a subagent with a distinct author identity, then separate source and author in `author_run_id`; (4) source-time Work Pack attribution and the minimum Epic 3 Decision provenance contract; (5) Postgres/team parity and non-Claude hosts. Do not mark Epic 1 complete from the baseline tests, evidence-reader success, a saved recap or the passing live matrix.
 
 ## Revision 1 verification
 
@@ -192,3 +272,46 @@ Pin an available Claude Code executable/surface and run the isolated Stop/output
 | Changed TypeScript files Biome; `git diff --check` | Passed (ordinary void-return mock compatibility is intentional) |
 
 New fixtures cover structured/failed/missing/empty results; opt-in outputs; excluded paths/tools and invalid configuration; known secret redaction, Unicode byte/depth/array limits; source identity; queue acceptance versus destination readback; rejected enqueue; worker-kick failure; pending/dead evidence; project mismatch; unsupported team reads; exclusion of legacy raw data; exact-ID misses; independent Stop receipts; stable-ID redelivery and long-ID collisions. The reader does not log an author's read into the source Run. Existing lifecycle/compaction/session-finalizer regression tests passed, but their host behavior was not tested live. No production database or telemetry job replay was used.
+
+## Revision 3 verification and evidence log
+
+23 November 2026, after the Revision 3 fixes (uncommitted):
+
+| Check | Result |
+| --- | --- |
+| MCP unit (`apps/mcp-server`, `pnpm exec vitest run`) | 373 passed, 33 files |
+| MCP integration (`--config vitest.integration.config.ts`) | 416 passed, 51 files; the checkpoint suite has 17 cases, including 3 new ones (Stop waits for queued evidence, bounded wait, superseded snapshot) |
+| Shared unit | 463 passed, 31 files (new Edit and placeholder cases) |
+| CLI unit, `__tests__/unit/agents` | 82 passed (new template placeholder assertions) |
+| Shared, MCP-server and CLI typechecks | Passed |
+| Biome on touched files | Passed (pre-existing `noNonNullAssertion` findings elsewhere are not from this work) |
+
+Live evidence (isolated database; synthetic fixture content only; raw stream-json and payload logs were kept in the session scratchpad and are not committed). IDs are from the isolated store:
+
+| Case | Snapshot | Result | Pack |
+| --- | --- | --- | --- |
+| Write, normal Stop | `ckpt_db082baa-21b9-4093-85b7-ee8d861602df` | covered, 1 request | `cp_e7829323-6524-4851-b4aa-f6cad1243b89` |
+| Edit, normal Stop (after fix) | `ckpt_daba3261-f8f9-4900-83e4-d3e1f9ab973d` | covered, 1 request | `cp_3450adb8-b2d8-407f-8902-8fd697bfd963` |
+| Killed after block, recovered by a new session | `ckpt_f724f0a2-aeaf-4868-90fa-1bad13e06233` | issued, then covered | `cp_e60a24da-c9a1-4643-9fcf-574f844316e8` |
+| Agent ignoring the hook | `ckpt_3dcb40bd-d57c-4052-ac9e-9305af3ce24c` | bypassed, 2 requests | none |
+| Killed, then `/compact` on resume | `ckpt_568fe943-d135-436b-b3b7-c2d2a681ed66` | stays `issued` (superseded; no longer produces notes after the defect 4 fix) | none |
+| Same session after compaction | `ckpt_46207700-5625-48f8-a824-ef9caedf9404` | covered; request 2 of 2 carried the interrupted attempt's budget | `cp_12b2f04d-3693-417d-a657-5d75b76dc1b7` |
+
+Observed hook order for manual compaction on 2.1.330: `SessionStart(resume)`, `PreCompact(manual)`, `SessionStart(compact)`, `PostCompact`. In `-p`, `mcp_tool` hooks for `SessionStart(startup|resume)` reported `no MCP client context`; `SessionStart(compact)` and every other event worked.
+
+### How the live matrix was run (to repeat it)
+
+1. Rebuild: `pnpm --filter @coodra/shared build`, then `@coodra/db`, `@coodra/lifecycle`, `@coodra/mcp-server`. A stale `apps/mcp-server/dist` silently tests old code.
+2. Throwaway git repo with `.coodra/config.json` `{ "projectSlug": "live-matrix", "checkpoint": { "stop": "request" } }`; the project registers itself on the first `get_run_id` because the slug matches.
+3. `.claude/settings.json` in that repo: the plugin's `mcp_tool` hooks with the server renamed, plus `tool_response.type` and `tool_response.filePath` in `rawPayload`, plus a `command` hook per event that appends raw stdin to a log (ground truth for payloads).
+4. `--mcp-config` file with a **stdio** server (`node apps/mcp-server/dist/index.js --transport stdio`) and env `COODRA_MODE=solo`, an isolated `COODRA_HOME`, `COODRA_MIGRATIONS_DIR=packages/db/drizzle`. Do not use the HTTP daemon: it accepts one MCP session per process.
+5. Run `claude -p "<prompt>" --model claude-sonnet-5-5 --setting-sources project --strict-mcp-config --mcp-config <file> --permission-mode acceptEdits --allowedTools "mcp__coodra__*" --output-format stream-json --verbose --include-hook-events --max-budget-usd 1`. `--setting-sources project` keeps the user-level Coodra plugin and the real store out of the run.
+6. Interruption: kill only the `claude` process you started, when the stream shows the Stop block. Avoid broad `pkill -f` patterns, since other Coodra servers may be running. Compaction: `--resume <session_id>` with prompt `/compact`.
+7. Verify in the isolated SQLite (`checkpoint_snapshots`, `context_packs.meta`, `runs.status`), not from the agent's own report.
+
+### Residual risks to carry forward
+
+- One model, one run per case, non-interactive only. The Stop-versus-outbox race was intermittent, so other timing issues may remain.
+- The 3-second Stop wait adds latency to a Stop with queued evidence (inside the 10-second hook timeout). If the outbox is wedged, Stop proceeds without that evidence.
+- Existing plugin installations keep the old hook template until updated; the setting then appears to do nothing.
+- A fully covered older open snapshot stays `issued` in the table by design; code that counts `issued` rows directly will overcount.

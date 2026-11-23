@@ -187,6 +187,11 @@ describe('Claude Code native plugin installer', () => {
     expect(hooks).toContain('"last_assistant_message"');
     expect(hooks).toContain('"trigger"');
     expect(hooks).toContain('"tool_error"');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    expect(hooks).toContain('${tool_response.type}');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    expect(hooks).toContain('${tool_response.filePath}');
+    expect(hooks).not.toContain('structuredPatch');
     expect(hooks).toContain('"error_type"');
     expect(hooks).toContain('"error_message"');
 
