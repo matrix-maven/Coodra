@@ -75,12 +75,17 @@ function buildRegistry(h: Harness): ToolRegistry {
 async function fireToolEvent(
   registry: ToolRegistry,
   h: Harness,
-  args: { readonly hookEventName: 'PreToolUse' | 'PostToolUse'; readonly toolName: string; readonly toolUseId: string },
+  args: {
+    readonly hookEventName: 'PreToolUse' | 'PostToolUse';
+    readonly toolName: string;
+    readonly toolUseId: string;
+    readonly agentType?: 'claude_code' | 'codex';
+  },
 ): Promise<void> {
   await registry.handleCall(
     'lifecycle_event',
     {
-      agentType: 'codex',
+      agentType: args.agentType ?? 'codex',
       rawPayload: {
         hook_event_name: args.hookEventName,
         session_id: 'sess_self_call',
@@ -91,7 +96,7 @@ async function fireToolEvent(
       },
     },
     'mcp-session',
-    { agentType: 'codex' },
+    { agentType: args.agentType ?? 'codex' },
   );
   await drainOutbox(h.handle);
 }
@@ -145,5 +150,35 @@ describe('lifecycle_event — self-call filtering after the broad Codex TOOL_MAT
     const toolNames = await runEventToolNames(h.handle);
     expect(toolNames).toContain('Bash');
     expect(toolNames).toContain('mcp__jira__create_issue');
+  });
+  it.each([
+    'claude_code',
+    'codex',
+  ] as const)('excludes plugin-scoped self evidence and policy audits for %s while retaining other plugins', async (agentType) => {
+    const registry = buildRegistry(h);
+    for (const toolName of [
+      'mcp__plugin_coodra_coodra__checkpoint_snapshot',
+      'mcp__plugin_coodra_coodra__read_run_evidence',
+      'mcp__plugin_coodra_coodra__save_context_pack',
+      'mcp__plugin_coodra_graphify__query_graph',
+    ]) {
+      for (const hookEventName of ['PreToolUse', 'PostToolUse'] as const)
+        await fireToolEvent(registry, h, {
+          toolName,
+          hookEventName,
+          toolUseId: `${toolName}-${hookEventName}`,
+          agentType,
+        });
+    }
+    expect((await runEventToolNames(h.handle)).filter((name) => name.startsWith('mcp__plugin_coodra_'))).toEqual([]);
+    expect(h.handle.raw.prepare('SELECT count(*) AS n FROM policy_decisions').get()).toEqual({ n: 0 });
+    const other = 'mcp__plugin_other_coodra__write';
+    await fireToolEvent(registry, h, {
+      toolName: other,
+      hookEventName: 'PreToolUse',
+      toolUseId: 'other-plugin-pre',
+      agentType,
+    });
+    expect(await runEventToolNames(h.handle)).toContain(other);
   });
 });

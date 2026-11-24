@@ -176,8 +176,24 @@ describe('Claude Code native plugin installer', () => {
     // mcp__* set, EXCLUDING Coodra's own two managed servers — calling
     // Coodra's own tools must never trigger a self-policing round-trip.
     for (const event of ['PreToolUse', 'PostToolUse', 'PermissionRequest']) {
-      const matcherJson = JSON.stringify((hooksJson.hooks as Record<string, unknown>)[event]);
-      expect(matcherJson).toContain('Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!coodra__|graphify__).*');
+      const entries = hooksJson.hooks[event] as { matcher: string }[];
+      const matcher = new RegExp(`^(?:${entries[0]?.matcher})$`);
+      for (const own of [
+        'mcp__coodra__checkpoint_snapshot',
+        'mcp__graphify__query_graph',
+        'mcp__plugin_coodra_coodra__save_context_pack',
+        'mcp__plugin_coodra_graphify__query_graph',
+      ])
+        expect(matcher.test(own), `${event}: ${own}`).toBe(false);
+      for (const other of [
+        'Write',
+        'Edit',
+        'Bash',
+        'mcp__jira__create_issue',
+        'mcp__plugin_other_coodra__write',
+        'mcp__plugin_coodra_other__write',
+      ])
+        expect(matcher.test(other), `${event}: ${other}`).toBe(true);
     }
     expect(JSON.stringify(hooksJson.hooks.ConfigChange)).toContain('project_settings');
     // New placeholder fields threaded through mcpLifecycleHook's rawPayload.

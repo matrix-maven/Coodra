@@ -638,7 +638,13 @@ const COODRA_OWN_BARE_TOOL_NAMES: ReadonlySet<string> = new Set([...COODRA_MCP_T
  * `@coodra/shared` for why this can't be prefix-based for Cursor).
  */
 function isCoodraOwnMcpTool(toolName: string): boolean {
-  if (toolName.startsWith('mcp__coodra__') || toolName.startsWith('mcp__graphify__')) return true;
+  if (
+    toolName.startsWith('mcp__coodra__') ||
+    toolName.startsWith('mcp__graphify__') ||
+    toolName.startsWith('mcp__plugin_coodra_coodra__') ||
+    toolName.startsWith('mcp__plugin_coodra_graphify__')
+  )
+    return true;
   if (toolName.startsWith('MCP:')) return COODRA_OWN_BARE_TOOL_NAMES.has(toolName.slice('MCP:'.length));
   return false;
 }

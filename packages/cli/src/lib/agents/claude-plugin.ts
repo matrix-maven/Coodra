@@ -654,7 +654,9 @@ function pluginManifest(): string {
 // mcpEntry()/graphifyEntry() below). Negative lookahead is standard JS
 // RegExp syntax; Claude Code's matcher docs don't name an engine, but
 // nothing suggests a non-JS regex flavor for a Node-based product.
-const TOOL_MATCHER = 'Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!coodra__|graphify__).*' as const;
+// Native plugin servers add plugin_coodra_ to the MCP server segment (observed on 2.1.330).
+const TOOL_MATCHER =
+  'Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!(?:plugin_coodra_)?(?:coodra|graphify)__).*' as const;
 
 function hooksConfig(): unknown {
   const lifecycleHook = mcpLifecycleHook(10);

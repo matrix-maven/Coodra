@@ -12,6 +12,8 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Fixed
 
+- **Claude plugin-scoped Coodra/Graphify tools no longer capture or policy-check themselves.** Both generated hooks and the server guard recognize native plugin namespaces, while third-party namespaces remain eligible. Refresh installed hooks to pick up the matcher change.
+
 - **Claude Code plugin hooks now forward `tool_response.type` and `tool_response.filePath`.** Without them no tool result could be proven successful, so checkpoint requests could never fire. `Edit` results are now recognised as successful mutations (`MultiEdit` and `NotebookEdit` are not yet). Reinstall or update the plugin hooks to pick this up.
 - **Stop now waits briefly for queued evidence** before deciding whether a checkpoint is needed, and fully covered leftover snapshots no longer produce recovery notes.
 
