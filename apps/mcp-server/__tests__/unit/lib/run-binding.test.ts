@@ -166,3 +166,38 @@ describe('run binding — lifecycle', () => {
     expect(reg.resolve('http-keep')).toBe(RUN);
   });
 });
+
+describe('run binding — native hooks on the agent session transport', () => {
+  const hook = (sessionId: string, runId: string | null) => ({
+    sessionId,
+    toolName: 'lifecycle_event',
+    input: { agentType: 'claude_code', rawPayload: {} },
+    output: { ok: true, runId },
+  });
+
+  it('binds an unbound stdio transport to the Run its own hooks resolve', () => {
+    const reg = createRunBindingRegistry();
+    reg.observe(hook('stdio-abc', RUN));
+    expect(reg.resolve('stdio-abc')).toBe(RUN);
+  });
+
+  it('never binds a shared HTTP transport from hooks', () => {
+    const reg = createRunBindingRegistry();
+    reg.observe(hook('http-abc', RUN));
+    expect(reg.resolve('http-abc')).toBeNull();
+  });
+
+  it('never overrides an explicit binding, and ignores hooks without a Run', () => {
+    const reg = createRunBindingRegistry();
+    reg.observe({
+      sessionId: 'stdio-abc',
+      toolName: 'get_run_id',
+      input: {},
+      output: { ok: true, runId: 'run:explicit' },
+    });
+    reg.observe(hook('stdio-abc', RUN));
+    expect(reg.resolve('stdio-abc')).toBe('run:explicit');
+    reg.observe(hook('stdio-new', null));
+    expect(reg.resolve('stdio-new')).toBeNull();
+  });
+});

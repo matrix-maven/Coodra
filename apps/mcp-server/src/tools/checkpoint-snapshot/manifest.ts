@@ -13,7 +13,8 @@ export function createCheckpointSnapshotToolRegistration(
       'Call this before authoring a session checkpoint. action "issue" freezes the uncovered, privacy-reviewed evidence ' +
       'of a source Run into a server-issued snapshot (repeat calls with unchanged evidence return the same snapshot). ' +
       'Read its events with read_run_evidence eventIds, then save the recap with save_context_pack passing ' +
-      'meta.checkpoint { snapshotId, evidenceDigest } exactly as returned in saveWith. "status" is read-only; "bypass" ' +
+      'runId = saveWith.runId (the SOURCE Run, even when you are a different session) and meta.checkpoint ' +
+      '{ snapshotId, evidenceDigest } exactly as returned in saveWith. "status" is read-only; "bypass" ' +
       'explicitly abandons an open snapshot and never counts as coverage. Local solo SQLite only.',
     inputSchema: checkpointSnapshotInputSchema,
     outputSchema: checkpointSnapshotOutputSchema,

@@ -511,6 +511,7 @@ export function stopContinuationReason(snapshot: SnapshotRecord, attempt: number
     `with action "status" for this Run to get the frozen event ids; (2) read them with coodra__read_run_evidence ` +
     '(eventIds, up to 50 per call); (3) write a recap that preserves findings, failed attempts, verification and ' +
     'unfinished work, and label unconfirmed choices as candidates; (4) call coodra__save_context_pack with ' +
+    `runId "${snapshot.sourceRunId}" and ` +
     `meta.checkpoint { snapshotId: "${snapshot.id}", evidenceDigest: "${snapshot.evidenceDigest}" }. ` +
     'Do not claim coverage unless the save response reports checkpoint.covered true.'
   );
@@ -562,7 +563,8 @@ export function pendingCheckpointNote(db: SqliteDb, projectSlug: string): string
     'Interrupted checkpoint capture (Coodra). Work from these earlier Runs has no validated checkpoint Context Pack:',
     ...lines,
     'To finish one: call coodra__checkpoint_snapshot (action "issue", sourceRunId = that Run), read the events with',
-    'coodra__read_run_evidence, then coodra__save_context_pack with meta.checkpoint exactly as returned in saveWith.',
+    'coodra__read_run_evidence, then coodra__save_context_pack with runId = that SOURCE Run (not your own Run) and',
+    'meta.checkpoint exactly as returned in saveWith (saveWith.runId names the Run to use).',
     'Do not treat this as covered until the save response reports checkpoint.covered true. Ignore it if unrelated.',
   ].join('\n');
 }

@@ -137,7 +137,12 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(row).toEqual({ source_run_id: runId, author_run_id: author.runId });
       const again = await registry.handleCall(
         'save_context_pack',
-        { runId, title: 'Checkpoint', content: 'Authored from another Run', meta: issued.saveWith },
+        {
+          runId,
+          title: 'Checkpoint',
+          content: 'Authored from another Run',
+          meta: { checkpoint: issued.saveWith.checkpoint },
+        },
         'different-author',
       );
       expect((again.structuredContent as Out).checkpoint.author.runId).toBe(author.runId);
@@ -145,6 +150,34 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(next.ok).toBe(true);
       const pack = await call('read_context_pack', { packId: saved.contextPackId });
       expect(pack.meta.checkpoint.author.runId).toBe(author.runId);
+    });
+
+    it('saveWith names the SOURCE runId; an author citing its own Run is refused, the source Run works (live finding)', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      const issued = await snapshot('issue');
+      expect(issued.saveWith.runId).toBe(runId);
+      const author = await call('get_run_id', {
+        projectSlug: slug,
+        agentSessionId: 'recovering-native',
+        agentType: 'claude_code',
+      });
+      const wrong = await call('save_context_pack', {
+        runId: author.runId,
+        title: 'Recovered',
+        content: 'recap',
+        meta: { checkpoint: issued.saveWith.checkpoint },
+      });
+      expect(wrong.checkpoint).toMatchObject({ covered: false, reason: 'snapshot_not_found' });
+      const right = await call('save_context_pack', {
+        runId: issued.saveWith.runId,
+        title: 'Recovered',
+        content: 'recap',
+        meta: { checkpoint: issued.saveWith.checkpoint },
+      });
+      expect(right.checkpoint.covered).toBe(true);
+      const note = JSON.stringify((await fire('SessionStart')).hookOutput);
+      expect(note).not.toContain('Interrupted checkpoint capture');
     });
 
     it('inherits the accepted pre-tool binding across a delayed queue drain and later task switch', async () => {
@@ -162,7 +195,7 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
         runId,
         title: 'A evidence',
         content: 'A work after B became current',
-        meta: issued.saveWith,
+        meta: { checkpoint: issued.saveWith.checkpoint },
         workPackSlug: 'b',
         alsoLinkWorkPackSlugs: ['b'],
       });

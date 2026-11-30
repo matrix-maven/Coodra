@@ -1,7 +1,9 @@
+import type { AuthoringWindowUsage } from '@coodra/db';
 import Link from 'next/link';
 
 import { fmtRelative } from '@/lib/format';
 import { getRunCheckpointDiagnostics } from '@/lib/queries/checkpoints';
+import { fmtCostMicros, fmtInt } from '@/lib/telemetry-format';
 
 /**
  * Capture and checkpoint diagnostics for one Run (COOD-117). Shows what Coodra captured and what the
@@ -75,6 +77,7 @@ export async function RunCheckpointPanel({ runId }: { runId: string }) {
               <th style={{ textAlign: 'right' }}>Events</th>
               <th style={{ textAlign: 'right' }}>Requests</th>
               <th style={{ textAlign: 'left' }}>Context Pack</th>
+              <th style={{ textAlign: 'left' }}>Authoring window (telemetry)</th>
               <th style={{ textAlign: 'left' }}>Issued</th>
             </tr>
           </thead>
@@ -105,6 +108,7 @@ export async function RunCheckpointPanel({ runId }: { runId: string }) {
                     <span className="muted">none</span>
                   )}
                 </td>
+                <td>{usageLabel(s.status, s.authoringUsage)}</td>
                 <td>{fmtRelative(s.createdAt)}</td>
               </tr>
             ))}
@@ -113,8 +117,27 @@ export async function RunCheckpointPanel({ runId }: { runId: string }) {
       ) : null}
       <p className="muted" style={{ margin: '10px 0 0', fontSize: 12 }}>
         Covered means a saved Context Pack cited this exact evidence and passed readback validation. It does not judge
-        the recap's accuracy. Bypassed evidence stays uncovered and can be resumed with checkpoint_snapshot.
+        the recap's accuracy. Bypassed evidence stays uncovered and can be resumed with checkpoint_snapshot. Authoring
+        window usage is native telemetry observed between snapshot issue and coverage in the authoring session; it can
+        include other activity in that session, and cost is the harness's estimate, not billing.
       </p>
     </div>
   );
+}
+
+function usageLabel(status: string, u: AuthoringWindowUsage | null): string {
+  if (status !== 'covered') return '—';
+  if (u === null || !u.observed) return 'no telemetry for this window';
+  const cost =
+    u.estimatedCostUsdMicros === null
+      ? 'cost not reported'
+      : `est. ${fmtCostMicros(u.estimatedCostUsdMicros)}${u.requestsWithoutCost > 0 ? ` (+${u.requestsWithoutCost} unpriced)` : ''}`;
+  const extras = [
+    u.retriedRequests > 0 ? `${u.retriedRequests} retried` : '',
+    u.apiErrors > 0 ? `${u.apiErrors} API error(s)` : '',
+    u.subagentRequests > 0 ? `${u.subagentRequests} by subagents` : '',
+  ].filter((x) => x !== '');
+  return `${u.modelRequests} request(s) · ${fmtInt(u.inputTokens)} in / ${fmtInt(u.outputTokens)} out · ${cost}${
+    u.models.length > 0 ? ` · ${u.models.join(', ')}` : ''
+  }${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}`;
 }

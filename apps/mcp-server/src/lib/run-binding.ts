@@ -138,6 +138,16 @@ export function createRunBindingRegistry(): RunBindingRegistry {
         (input as { meta?: { checkpoint?: unknown } }).meta?.checkpoint !== undefined
       )
         return;
+      // A native hook on a stdio transport is delivered over the agent session's own MCP connection, so the
+      // Run it resolves is that session's Run. This gives checkpoint/Decision authors an identity without an
+      // explicit get_run_id (live finding 2026-11-30: a recovering session saved with author runId null).
+      // Never on shared (HTTP) transports, and never over an explicit binding.
+      if (toolName === 'lifecycle_event') {
+        if (!sessionId.startsWith('stdio-') || bySession.has(sessionId) || !succeeded(output)) return;
+        const hookRunId = readStringField(output, 'runId');
+        if (hookRunId !== null) bySession.set(sessionId, hookRunId);
+        return;
+      }
       const source = RUN_BINDING_SOURCES[toolName];
       if (source === undefined) return;
       if (!succeeded(output)) return;

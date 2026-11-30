@@ -24,6 +24,30 @@ export interface CheckpointAuthorView {
   readonly identitySource: string | null;
 }
 
+/**
+ * Native telemetry observed in a covered snapshot's authoring window: from snapshot issue to validated
+ * coverage, in the authoring session (the source session, or the recovering session when another Run
+ * saved it). It may include other activity in that session; it is not an exclusive checkpoint cost.
+ */
+export interface AuthoringWindowUsage {
+  /** False when no native telemetry was stored for the window (export off, expired, or not supported). */
+  readonly observed: boolean;
+  readonly modelRequests: number;
+  readonly apiErrors: number;
+  /** Requests reported with attempt > 1 (harness-level retries). */
+  readonly retriedRequests: number;
+  /** Requests reported by a child agent (subagent), where the harness exposes agent identity. */
+  readonly subagentRequests: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Sum of provider-reported estimates; null when no request in the window carried one. */
+  readonly estimatedCostUsdMicros: number | null;
+  /** Requests whose cost the harness did not report (unknown, not zero). */
+  readonly requestsWithoutCost: number;
+  readonly models: readonly string[];
+  readonly windowMs: number;
+}
+
 export interface CheckpointSnapshotView {
   readonly id: string;
   readonly status: 'issued' | 'covered' | 'bypassed';
@@ -42,6 +66,8 @@ export interface CheckpointSnapshotView {
   readonly author: CheckpointAuthorView | null;
   /** Covered by a different Run than the source (next-session recovery or a separate author). */
   readonly authoredElsewhere: boolean;
+  /** Only for covered snapshots; null otherwise or when the store has no telemetry table. */
+  readonly authoringUsage: AuthoringWindowUsage | null;
   readonly createdAt: Date;
   readonly resolvedAt: Date | null;
 }
@@ -118,6 +144,66 @@ function parseAuthor(meta: string | null): CheckpointAuthorView | null {
 }
 
 const toDate = (sec: number | null): Date | null => (sec === null ? null : new Date(sec * 1000));
+
+function authoringUsage(
+  raw: import('better-sqlite3').Database,
+  sessionId: string,
+  fromSec: number,
+  toSec: number,
+): AuthoringWindowUsage | null {
+  if (
+    raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'native_telemetry_events'").get() ===
+    undefined
+  )
+    return null;
+  const row = raw
+    .prepare(
+      `SELECT
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' THEN 1 ELSE 0 END), 0) AS requests,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_error' THEN 1 ELSE 0 END), 0) AS errors,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' AND attempt > 1 THEN 1 ELSE 0 END), 0) AS retried,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' AND agent_id IS NOT NULL AND agent_id != '' THEN 1 ELSE 0 END), 0) AS sub,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' THEN coalesce(input_tokens, 0) ELSE 0 END), 0) AS input,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' THEN coalesce(output_tokens, 0) ELSE 0 END), 0) AS output,
+        sum(CASE WHEN event_name LIKE '%.api_request' AND cost_kind = 'provider_estimate' THEN cost_usd_micros END) AS cost,
+        coalesce(sum(CASE WHEN event_name LIKE '%.api_request' AND cost_kind != 'provider_estimate' THEN 1 ELSE 0 END), 0) AS nocost,
+        count(*) AS events,
+        group_concat(DISTINCT CASE WHEN event_name LIKE '%.api_request' THEN model END) AS models
+       FROM native_telemetry_events
+       WHERE session_id = ? AND source_time_ms BETWEEN ? AND ?`,
+    )
+    .get(sessionId, fromSec * 1000, toSec * 1000 + 999) as {
+    requests: number;
+    errors: number;
+    retried: number;
+    sub: number;
+    input: number;
+    output: number;
+    cost: number | null;
+    nocost: number;
+    events: number;
+    models: string | null;
+  };
+  return {
+    observed: row.events > 0,
+    modelRequests: row.requests,
+    apiErrors: row.errors,
+    retriedRequests: row.retried,
+    subagentRequests: row.sub,
+    inputTokens: row.input,
+    outputTokens: row.output,
+    estimatedCostUsdMicros: row.cost,
+    requestsWithoutCost: row.nocost,
+    models:
+      row.models === null
+        ? []
+        : row.models
+            .split(',')
+            .filter((m) => m.length > 0)
+            .sort(),
+    windowMs: Math.max(0, (toSec - fromSec) * 1000),
+  };
+}
 
 /** Returns null when the Run does not exist. */
 export function readRunCheckpointDiagnostics(handle: DbHandle, runId: string): RunCheckpointDiagnostics | null {
@@ -228,6 +314,18 @@ export function readRunCheckpointDiagnostics(handle: DbHandle, runId: string): R
     }
     const num = (v: unknown) => (typeof v === 'number' ? v : 0);
     const author = row.status === 'covered' ? parseAuthor((row.pack_meta as string | null) ?? null) : null;
+    let usage: AuthoringWindowUsage | null = null;
+    if (row.status === 'covered' && typeof row.resolved_at === 'number') {
+      const authorSession =
+        author?.runId !== undefined && author.runId !== null && author.runId !== run.id
+          ? ((
+              raw.prepare('SELECT session_id FROM runs WHERE id = ?').get(author.runId) as
+                | { session_id: string }
+                | undefined
+            )?.session_id ?? null)
+          : run.session_id;
+      if (authorSession !== null) usage = authoringUsage(raw, authorSession, row.created_at as number, row.resolved_at);
+    }
     return {
       id: row.id as string,
       status: row.status as CheckpointSnapshotView['status'],
@@ -242,6 +340,7 @@ export function readRunCheckpointDiagnostics(handle: DbHandle, runId: string): R
       contextPackTitle: (row.pack_title as string | null) ?? null,
       author,
       authoredElsewhere: author?.runId !== undefined && author.runId !== null && author.runId !== run.id,
+      authoringUsage: usage,
       createdAt: toDate(row.created_at as number) ?? new Date(0),
       resolvedAt: toDate((row.resolved_at as number | null) ?? null),
     };

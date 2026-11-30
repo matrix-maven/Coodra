@@ -1,0 +1,162 @@
+{
+  "date": "2026-11-30",
+  "claude": "2.1.330 (Claude Code)",
+  "model": "claude-sonnet-5-5",
+  "checks": {
+    "covered: a covered snapshot with its pack": true,
+    "covered: at least one Stop request recorded": true,
+    "covered: authoring-window telemetry observed with tokens": true,
+    "bypass: explicit bypass after 2 requests, evidence still uncovered": true,
+    "recovery: covered by a different Run": true,
+    "recovery: authoring usage read from the recovering session": true
+  },
+  "cases": {
+    "covered": {
+      "exit": 0,
+      "session": "96cbd9ba-8015-406d-bcb5-58327e82d1e8",
+      "runId": "run:ad4e410d-34b1-45d4-bbda-2cbdedec7f30:96cbd9ba-8015-406d-bcb5-58327e82d1e8:74eae1b0-9c74-4e94-b092-665c7b19c8d6"
+    },
+    "bypass": {
+      "exit": 0,
+      "session": "b5b2c63c-c6d8-4a76-9eb1-a2425b7112e2",
+      "runId": "run:ad4e410d-34b1-45d4-bbda-2cbdedec7f30:b5b2c63c-c6d8-4a76-9eb1-a2425b7112e2:6f1cf6ea-53ce-4d0b-8514-73a3529f0af2"
+    },
+    "interrupted": {
+      "killedAfterRequest": true,
+      "session": "e2c87ed4-7d6b-438f-9761-930ed9a77991",
+      "runId": "run:48473feb-33f8-4596-88a1-50472d0cecf0:e2c87ed4-7d6b-438f-9761-930ed9a77991:b0e3adca-fb10-4186-b0c2-aaefb8fca591"
+    },
+    "recovery": {
+      "exit": 0,
+      "session": "5290d2b6-3d17-4a71-8e64-691718bf26fc"
+    }
+  },
+  "summary": {
+    "covered": {
+      "stopRequests": 1,
+      "coverage": {
+        "uncovered": 0,
+        "uncoveredMeaningful": false,
+        "coveredEvents": 5
+      },
+      "queue": {
+        "pending": 0,
+        "dead": 0
+      },
+      "capture": {
+        "events": 8,
+        "evidence": 7,
+        "execution": {
+          "succeeded": 1,
+          "failed": 0,
+          "unknown": 6
+        }
+      },
+      "snapshots": [
+        {
+          "status": "covered",
+          "requests": 1,
+          "evidenceCount": 5,
+          "stillUncovered": 0,
+          "authoredElsewhere": false,
+          "authoringUsage": {
+            "observed": true,
+            "modelRequests": 4,
+            "apiErrors": 0,
+            "retriedRequests": 0,
+            "subagentRequests": 0,
+            "inputTokens": 8,
+            "outputTokens": 2172,
+            "estimatedCostUsdMicros": 75557,
+            "requestsWithoutCost": 0,
+            "models": [
+              "claude-sonnet-5-5"
+            ],
+            "windowMs": 17000
+          }
+        }
+      ]
+    },
+    "bypass": {
+      "stopRequests": 2,
+      "coverage": {
+        "uncovered": 3,
+        "uncoveredMeaningful": true,
+        "coveredEvents": 0
+      },
+      "queue": {
+        "pending": 0,
+        "dead": 0
+      },
+      "capture": {
+        "events": 6,
+        "evidence": 6,
+        "execution": {
+          "succeeded": 1,
+          "failed": 0,
+          "unknown": 5
+        }
+      },
+      "snapshots": [
+        {
+          "status": "bypassed",
+          "requests": 2,
+          "evidenceCount": 3,
+          "stillUncovered": 3,
+          "authoredElsewhere": false,
+          "authoringUsage": null
+        }
+      ]
+    },
+    "interrupted": {
+      "stopRequests": 1,
+      "coverage": {
+        "uncovered": 0,
+        "uncoveredMeaningful": false,
+        "coveredEvents": 3
+      },
+      "queue": {
+        "pending": 0,
+        "dead": 0
+      },
+      "capture": {
+        "events": 5,
+        "evidence": 4,
+        "execution": {
+          "succeeded": 1,
+          "failed": 0,
+          "unknown": 3
+        }
+      },
+      "snapshots": [
+        {
+          "status": "covered",
+          "requests": 1,
+          "evidenceCount": 3,
+          "stillUncovered": 0,
+          "authoredElsewhere": true,
+          "authoringUsage": {
+            "observed": true,
+            "modelRequests": 4,
+            "apiErrors": 0,
+            "retriedRequests": 0,
+            "subagentRequests": 0,
+            "inputTokens": 8,
+            "outputTokens": 1623,
+            "estimatedCostUsdMicros": 86503,
+            "requestsWithoutCost": 0,
+            "models": [
+              "claude-sonnet-5-5"
+            ],
+            "windowMs": 17000
+          }
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Real Claude Code sessions with real inference, isolated store/receiver/user home.",
+    "First run (before fixes) found two defects: the recovering author passed its own runId (save refused, nothing covered), and author identity was transport_only with runId null. Both fixed; this is the passing rerun.",
+    "Authoring-window usage is native telemetry between snapshot issue and coverage in the authoring session; it can include other activity in that session and is the harness estimate, not billing."
+  ]
+}

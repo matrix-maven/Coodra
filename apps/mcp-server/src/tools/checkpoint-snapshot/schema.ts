@@ -58,9 +58,15 @@ export const checkpointSnapshotOutputSchema = z.union([
       queueDead: z.number().int(),
       snapshot: snapshot.nullable(),
       reused: z.boolean(),
-      /** How to cite the snapshot when saving. */
+      /**
+       * How to save: pass `runId` (the SOURCE Run, not the author's own Run) and `meta.checkpoint` exactly.
+       * Live finding (2026-11-30): a recovering session passed its own Run and was correctly refused.
+       */
       saveWith: z
-        .object({ checkpoint: z.object({ snapshotId: z.string(), evidenceDigest: z.string() }).strict() })
+        .object({
+          runId: z.string(),
+          checkpoint: z.object({ snapshotId: z.string(), evidenceDigest: z.string() }).strict(),
+        })
         .strict()
         .nullable(),
       limitations: z.array(z.string()),

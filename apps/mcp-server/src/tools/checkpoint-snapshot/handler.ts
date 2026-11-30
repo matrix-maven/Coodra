@@ -64,7 +64,10 @@ export function createCheckpointSnapshotHandler({ db, mode }: CheckpointSnapshot
         ...base,
         snapshot: open === null ? null : view(open),
         reused: false,
-        saveWith: open === null ? null : { checkpoint: { snapshotId: open.id, evidenceDigest: open.evidenceDigest } },
+        saveWith:
+          open === null
+            ? null
+            : { runId: open.sourceRunId, checkpoint: { snapshotId: open.id, evidenceDigest: open.evidenceDigest } },
       };
     }
     if (input.action === 'bypass') {
@@ -89,7 +92,10 @@ export function createCheckpointSnapshotHandler({ db, mode }: CheckpointSnapshot
       ...base,
       snapshot: view(issued.snapshot),
       reused: issued.reused,
-      saveWith: { checkpoint: { snapshotId: issued.snapshot.id, evidenceDigest: issued.snapshot.evidenceDigest } },
+      saveWith: {
+        runId: issued.snapshot.sourceRunId,
+        checkpoint: { snapshotId: issued.snapshot.id, evidenceDigest: issued.snapshot.evidenceDigest },
+      },
     };
   };
 }

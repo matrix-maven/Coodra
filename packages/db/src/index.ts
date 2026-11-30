@@ -3,6 +3,7 @@ export {
   insertAuditEvent,
 } from './audit-events.js';
 export {
+  type AuthoringWindowUsage,
   type CheckpointAuthorView,
   type CheckpointSnapshotView,
   type EvidenceState,
