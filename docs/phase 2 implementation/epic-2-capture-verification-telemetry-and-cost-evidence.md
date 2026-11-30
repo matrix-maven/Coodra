@@ -14,7 +14,7 @@ The shared envelope carries a `harness` discriminator for Claude Code and Codex.
 | Hook vs telemetry reconciliation | Implemented for tool operations (see Reconciliation); verified with fixtures and an isolated live paired Codex session; other tool coverage remains explicitly limited |
 | Agent telemetry page | Implemented (`/telemetry`); empty state verified in a browser; populated rendering not yet viewed in a browser |
 | Run-view panel | Implemented (panel on each Run page) |
-| Checkpoint coverage | Not implemented |
+| Checkpoint coverage | Run diagnostics implemented and live-verified with Epic 1 evidence (COOD-117, see Revision 12) |
 
 ## Revision 8 validation (22 November 2026)
 
@@ -33,10 +33,10 @@ As reviewed on 22 November 2026, the local native telemetry slice is implemented
 | [COOD-121](https://matrixmaven.atlassian.net/browse/COOD-121) | Codex adapter, paired CLI IDs, desktop export and Run association | Implemented within documented coverage |
 | [COOD-122](https://matrixmaven.atlassian.net/browse/COOD-122) | Reconciliation, Agent telemetry/raw-event views and Run panel | Implemented; populated-browser revalidation pending |
 | [COOD-123](https://matrixmaven.atlassian.net/browse/COOD-123) | CLI opt-in persistence, status and harness configuration output | Implemented |
-| [COOD-116](https://matrixmaven.atlassian.net/browse/COOD-116) | Retest desktop hooks against current installed runtime/plugin; shutdown/resume and UI checks | Pending testing/diagnosis; installed-version cause unproven |
-| [COOD-117](https://matrixmaven.atlassian.net/browse/COOD-117) | Checkpoint capture/recovery diagnostics using Epic 1 evidence | Pending implementation/integration |
-| [COOD-118](https://matrixmaven.atlassian.net/browse/COOD-118) | Broader harness/version/surface matrix and attributable usage/cost evidence | Pending implementation/verification |
-| [COOD-124](https://matrixmaven.atlassian.net/browse/COOD-124) | Installer-managed default telemetry for Claude Code/Codex with safe project routing and opt-out | Pending implementation |
+| [COOD-116](https://matrixmaven.atlassian.net/browse/COOD-116) | Retest desktop hooks against current installed runtime/plugin; shutdown/resume and UI checks | Pending: needs a desktop session on the user's installed build. Doctor check 28 now reports that the installed 0.5.14 plugin hooks predate tool-result forwarding (Revision 13) |
+| [COOD-117](https://matrixmaven.atlassian.net/browse/COOD-117) | Checkpoint capture/recovery diagnostics using Epic 1 evidence | Implemented; live-verified (Revision 12). Web page rendering checked by server-render test, not in a browser |
+| [COOD-118](https://matrixmaven.atlassian.net/browse/COOD-118) | Broader harness/version/surface matrix and attributable usage/cost evidence | Matrix published (Revision 14); Claude Code and Codex cells observed; Cursor, Devin and Antigravity not testable here. Remains open for those harnesses |
+| [COOD-124](https://matrixmaven.atlassian.net/browse/COOD-124) | Installer-managed default telemetry for Claude Code/Codex with safe project routing and opt-out | Implemented; live-verified for CLI sessions (Revision 13). Desktop restart and upgrading a real installation not exercised |
 
 Final pre-commit verification: 113 focused tests passed (22 shared reconciliation, 49 MCP telemetry/Run identity integration, 11 web telemetry-query and 31 CLI telemetry/help/program). Shared, CLI, MCP server and web typechecks passed. Existing database schema/migration work is in earlier commits; this commit adds no migration. Earlier broader test and Postgres results below are historical evidence, not rerun results for this review. No installed runtime redeployment is implied by committing source.
 
@@ -478,3 +478,53 @@ Proposal under discussion: keep SQLite as the short-lived local buffer (7 days) 
 - **Live hook-versus-telemetry comparison on one Claude Code session.** `-p` mode does not run Coodra's plugin hooks, so a paired session needs an interactive launch with the exports from `coodra telemetry env`.
 - **Web deploy.** The installed web dashboard on port 3001 does not yet include the Agent telemetry pages; the dev build does.
 - OTLP protobuf and gRPC; metrics and traces; managed-settings effects; checkpoint authoring, Stop enforcement, semantic coverage validation and Decision authority changes. Absent telemetry is not proof that no operation occurred: native export can drop data before Coodra receives it, and a hook response or Run completion cannot establish durable acceptance or checkpoint success on its own.
+
+## Revision 12 — checkpoint capture diagnostics (COOD-117), 30 November 2026
+
+Read-only `readRunCheckpointDiagnostics` (`packages/db/src/checkpoint-diagnostics.ts`) and a **Capture and checkpoints** panel on each Run page. It consumes Epic 1's validated checkpoint contract; it is not a second coordinator and never infers success from a completed Run or an existing pack.
+
+| Reported | Source |
+| --- | --- |
+| Evidence envelopes; execution succeeded/failed/unknown; input/output captured/redacted/omitted/unavailable/truncated; excluded; invalid envelopes; rows without an envelope | `run_events` v1 evidence for this Run's own source identity |
+| Writes still queued and dead-lettered | `pending_jobs` (`run_event`) for the Run or its session/project |
+| Stop continuation requests | Stop rows answered with a checkpoint request |
+| Uncovered evidence and whether it contains a successful edit | Same rule as the coordinator (shared marker/mutation sets in `@coodra/shared`); an integration test pins diagnostics to `checkpoint_snapshot status` |
+| Each snapshot: covered / bypassed / open / superseded, requests, evidence still uncovered, queue state at issue, pack, server-stamped author, saved by another Run | `checkpoint_snapshots` plus the persisted pack's `meta.checkpoint` |
+| Authoring-window usage per covered snapshot: model requests, retries, API errors, subagent requests, tokens, harness cost estimate, unpriced requests, models | `native_telemetry_events` between snapshot issue and coverage, in the authoring session (the recovering session when another Run saved it). Labelled as observed in that window: it can include other activity and is not billing |
+
+Postgres stores, and SQLite stores before the checkpoint migration, report `supported: false` instead of zeros or an error.
+
+**Live verification** (`scripts/acceptance/checkpoint-diagnostics`, Claude Code 2.1.330, `claude-sonnet-5-5`, isolated store and receiver): covered checkpoint with authoring-window tokens; retry-exhausted bypass with evidence still uncovered; process killed after the Stop request and recovered by a new session. The first run found two Epic 1 defects, both fixed (recovering author passed its own `runId`; author identity was null for sessions that never call `get_run_id`). The rerun passed all six checks. Evidence: `evidence/epic-2-cood-117-checkpoint-diagnostics-2026-11-30.json`.
+
+## Revision 13 — default telemetry at install (COOD-124), 30 November 2026
+
+`coodra install` turns on metadata-only native telemetry for detected Claude Code and Codex installs and explains what is collected. `--no-telemetry` and `coodra telemetry disable` record `COODRA_TELEMETRY_ENABLED=0`, an explicit opt-out that later installs and upgrades keep; `1` is on; absent means never chosen (new installs default on).
+
+- **Routing.** Always the project-neutral endpoint; no project slug is written into global settings. Attribution comes from the registered Run for the harness session; others stay unattributed.
+- **Claude Code** (`~/.claude/settings.json` `env`): the keys from `coodra telemetry env`. Every key Coodra writes is recorded in `<COODRA_HOME>/telemetry-managed.json`; removal deletes a key only while it still holds Coodra's value. Without the ledger (home deleted by hand) only an exact Coodra endpoint identifies Coodra's keys.
+- **Codex** (`~/.codex/config.toml`): one `[otel]` block between `# BEGIN/END COODRA NEUTRAL TELEMETRY` markers, byte-identical to the block used in the 23 November desktop verification, including producer-side suppression (`tool_result = { max_bytes = 0 }`, `log_agent_responses = false`, `log_guardian_assessments = false`). It is removed only while unchanged; a hand-edited block is kept.
+- **Conflicts.** An exporter Coodra did not write (user settings, managed settings, another `[otel]` table) is reported and never redirected. Unparseable files are left untouched.
+- **Lifecycle.** `coodra agent add/remove` configure or remove that harness's exporter; uninstall removes only Coodra-owned settings; `coodra telemetry status` shows per-harness configuration next to the last event the receiver actually stored; doctor check 40 compares the choice with the exporter settings.
+
+**Live verification** (`scripts/acceptance/telemetry-default-install`): the real installer code wrote the exporters into an isolated user home (repeat install unchanged). Real Claude Code 2.1.330 sessions in two registered repositories ran concurrently: each session's events were attributed only to its own project; an unregistered repository stayed unattributed; a session whose exporter pointed at a closed port still exited 0. A real Codex 0.171.0-alpha.13.2 `exec --ignore-user-config` run with the generated block delivered events, unattributed. No content attribute keys were stored. 11 telemetry jobs were still queued when the harness stopped its receiver and were not persisted in that run. Evidence: `evidence/epic-2-cood-124-default-telemetry-2026-11-30.json`.
+
+Not exercised: desktop app restart and routing, the installed launchd daemon, upgrading the existing installation on this machine, Codex attribution for a registered Codex Run.
+
+## Revision 14 — per-harness coverage matrix (COOD-118), 30 November 2026
+
+Observed on this machine; "not tested" cells are unknown, not unsupported. Low Decision counts are not evidence of capture failure.
+
+| Harness (version, surface) | Native telemetry | Tool events | Tokens / model / cost | Hook payload includes tool result | Context injection observed at | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code 2.1.330, CLI `-p` | OTLP HTTP/JSON logs, verified (interactive sessions: checkpoints observed in Epic 1 Revision 6; telemetry not re-verified there) | `tool_result`, `tool_decision`; MCP tools reported as `mcp_tool` when tool details are off | Tokens, model and provider cost estimate per `api_request`; subagent requests carry `agent_id` | Yes: `tool_response` `{type, filePath}` for Write, `{filePath, structuredPatch, …}` for Edit (forwarded fields: `type`, `filePath` only) | `UserPromptSubmit`; `SessionStart(compact)`; **not** startup/resume `SessionStart` in `-p` (no MCP client context) | Verified (Epic 1 Revisions 3–7, Revisions 12–13 here) |
+| Claude Code, desktop Code tab | Not tested with the new default exporter | — | — | Installed 0.5.14 hooks do not forward results (doctor check 28) | — | Pending COOD-116 |
+| Codex 0.171.0-alpha.13.2, CLI `exec` | OTLP HTTP/JSON logs, verified | `tool_result`, exec/patch/local MCP | Tokens and model; **no provider cost** (shown as unavailable) | Not established for checkpoint use (COOD-134) | Not established | Telemetry verified; checkpoint support not implemented |
+| Codex desktop | Export verified (23 November) | Shell and MCP results | Tokens; no cost | Native pre/post hooks absent | — | Pending COOD-116 |
+| Cursor CLI 2026.07.23 (`cursor-agent`), app 3.15.6 | No OTLP option in CLI help | Not tested | Not tested: CLI not signed in on this machine | Not tested | Not tested | Not tested |
+| Devin CLI 3000.14.30833, app 3.14.30833 | No OTLP option in CLI help | Not tested | Not tested | Not tested | Not tested | Not tested: a headless run would load the installed Coodra Devin plugin into the real store; needs an isolated Devin configuration |
+| Antigravity app 2.19.1 | Not tested (no CLI found) | Not tested | Not tested | Not tested | Not tested | Not tested |
+
+Requested-versus-observed model: Claude Code and Codex report the observed model per request; neither exports the requested model, so that comparison is unavailable. Retries: Claude Code `attempt` is stored and counted in authoring-window usage. Cost: Codex rows carry `cost_kind = unavailable` and render as "unavailable", never zero.
+
+Remaining for COOD-118: Cursor, Devin and Antigravity cells (need signed-in CLIs and isolated plugin configuration), and any Postgres sharing (scoped separately).
+

@@ -12,6 +12,8 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Fixed
 
+- **Upgrading kept stale Claude Code hooks.** `coodra agent add` now refreshes a `hooks.json` that an earlier Coodra release generated (one that only calls Coodra's `lifecycle_event`), so upgraded installs forward tool results. `coodra doctor` reports when the plugin version Claude Code loads still has the old hooks; run `coodra agent repair claude`.
+- **Checkpoint recovery and attribution (live findings).** `checkpoint_snapshot` returns the source `runId` to save with; native hooks bind a session's own MCP connection to its Run, so checkpoint authors are identified without `get_run_id`; and `get_run_id` without `agentSessionId` returns that Run instead of creating a second one.
 - **Claude compaction recovery retains queued work and retires superseded reminders.** With checkpoint requests enabled, PreCompact reuses the existing bounded three-second persistence wait before freezing pending evidence, then allows compaction even on timeout. Retry exhaustion also bypasses earlier snapshots whose exact evidence belongs to that attempt; work remains uncovered. Verified with pinned native-host context-error fault injection, not natural provider overflow.
 
 - **Claude plugin-scoped Coodra/Graphify tools no longer capture or policy-check themselves.** Both generated hooks and the server guard recognize native plugin namespaces, while third-party namespaces remain eligible. Refresh installed hooks to pick up the matcher change.
@@ -21,6 +23,8 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Added
 
+- **Native telemetry is on by default at install (metadata only, local).** `coodra install` configures Claude Code and Codex to export to the local receiver through the project-neutral endpoint, explains what is collected, and records your choice. Opt out with `--no-telemetry` or `coodra telemetry disable`; the opt-out is kept on later installs and upgrades. Existing exporters are never redirected, and disable/uninstall remove only the settings Coodra wrote. `coodra telemetry status` shows configured versus actually received.
+- **Capture and checkpoint diagnostics on each Run page**: evidence and omission states, queued and dead-lettered writes, Stop requests, uncovered work, each checkpoint's outcome, and native telemetry usage observed while it was authored.
 - **Local Decision provenance reports (COOD-104 / Epic 3 minimum).** Preserve source/recorder identity, reported proposal/agreement/scoped delegation and exact content/evidence digests through retries and reads. Agreement remains explicitly unverified; legacy authority is unspecified. Proposals and unverified replacements cannot supersede reported user agreement through this MCP path. Local SQLite only; full authority/version lifecycle, web/cloud and live-host verification remain pending.
 
 - **Local checkpoint source/author and task attribution (COOD-104).** Transport-bound author metadata is separate from the source Run. `bind_work_pack` records explicit binding revisions; delayed evidence, checkpoint links and Decision retries preserve accepted source task membership. Missing binding/author history stays unknown. SQLite fixtures only; delegated-host and Postgres parity remain unverified.

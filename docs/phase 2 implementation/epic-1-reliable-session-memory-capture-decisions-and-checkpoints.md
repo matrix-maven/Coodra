@@ -2,39 +2,34 @@
 
 Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
 
-## Current state at a glance (23 November 2026)
+## Current state at a glance (30 November 2026)
 
-Branch `codex/cood-104-session-checkpoints`. Commits: `7295905` (capture/read foundation), `cb1c190` (checkpoint coverage, opt-in Stop request, nonblocking Claude compaction; marked experimental and unverified). Revision 3 live fixes are committed as `d872920`. Revision 4 attribution is committed as `60f5869`. Revision 5 adds local Decision provenance; verification is recorded below. Nothing is pushed or deployed. Epic 1 is **not complete**.
+Branch `codex/cood-104-session-checkpoints`, local commits only: nothing pushed, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
 
 | Area | Status |
 | --- | --- |
-| Privacy-gated capture, durable acceptance, bounded evidence reads (`read_run_evidence`) | Implemented; fixture-tested; live capture observed on Claude Code 2.1.330 (Revision 3) |
-| Server-issued snapshots, identity-based coverage, exact-pack readback (`checkpoint_snapshot`, `save_context_pack` `meta.checkpoint`) | Implemented; fixture-tested; live save/readback observed (Write and Edit) |
-| Opt-in Stop request (`checkpoint.stop: "request"`, default `off`) | Implemented; live continuation observed on 2.1.330 `-p`, one model |
-| Retry budget, explicit bypass, resume | Implemented; live exhaustion to bypass observed |
-| Interruption recovery | Implemented; live recovery through `UserPromptSubmit` observed |
-| Compaction | Claude Code `PreCompact` never blocks regardless of setting; **manual** compaction observed live; automatic/error-recovery compaction not observed |
-| Delegation to a subagent / distinct author identity | Source and transport-bound author are separated in Revision 4 fixtures; live delegation remains **unverified** |
-| Source-time Work Pack attribution | Revision 4 local SQLite implementation and fixtures; accepted pre-tool binding is frozen, missing history stays unknown; live verification pending |
-| Decision provenance contract (Epic 3 minimum) | Revision 5 local reporting/identity/content-evidence contract; independent authority verification and full Epic 3 lifecycle remain pending |
-| Postgres/team parity, other harnesses | **Not done** (tools return `unsupported_storage`; non-Claude hosts keep the old nudge) |
+| Privacy-gated capture, durable acceptance, bounded evidence reads | Implemented; live on Claude Code 2.1.330 (Revisions 3, 6) |
+| Server-issued snapshots, identity-based coverage, exact-pack readback | Implemented; live save/readback for Write and Edit (Revisions 3, 6) |
+| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8) |
+| Interruption recovery | Live: kill before save and next-session recovery (Revisions 3, 8); kill after save before acknowledgement (Revision 6) |
+| Compaction | Claude `PreCompact` never blocks; manual (Revision 3), automatic (Revision 6) and injected context-limit error recovery (Revision 7) observed. Natural provider overflow not observed |
+| Delegated authoring | Live: a `general-purpose` subagent authored a covered checkpoint (Revision 8). Coodra's author field records the session Run; the child is identified by native telemetry `agent_id` and hooks |
+| Author identity | Server-stamped from the transport binding; native hooks now bind a stdio transport to its session Run, so authors are known without `get_run_id` (Revision 8) |
+| Source-time Work Pack attribution | Live A → B → A switch kept each Write's binding and the pack linked exactly the frozen tasks (Revision 8) |
+| Decision provenance (Epic 3 minimum) | Local contract (Revision 5); authority/version lifecycle is Epic 3 |
+| Upgrade of existing installs | Earlier Coodra-generated `hooks.json` now refreshes on add/upgrade; doctor flags stale installed hooks (Revision 8). This machine's installed 0.5.14 plugin is stale until `coodra agent repair claude` |
+| Capture/checkpoint diagnostics | Run page panel and read model (Epic 2 COOD-117, live-verified) |
+| Postgres/team, Codex checkpoints | **Not done** (COOD-133, COOD-134) |
 
-Acceptance cases (table under "Acceptance evidence to collect") against live evidence:
+Waiting on other epics or on you:
 
-| Case | Live status |
-| --- | --- |
-| Meaningful work, normal Stop | Passed (main-agent fallback) |
-| No new meaningful work | Passed |
-| Existing checkpoint, later work | Fixture only. Live, a resumed session carried the interrupted attempt's budget (request 2 of 2); later work after a covered checkpoint in the same Run was not run live |
-| Late/pending evidence | The Stop-versus-outbox race was found live and fixed; old-timestamp late delivery is fixture only |
-| Failed save / unavailable delegation | Retry exhaustion to bypass observed live; rejected enqueue, temporary save failure and unavailable delegation are fixture only |
-| Interruption/recovery | Passed for kill-before-save and next-session recovery; kill-after-save-before-acknowledge is fixture only |
-| Compaction near limit | Manual only; automatic/error-recovery not observed |
-| Task association and identity | Revision 4 fixtures only; live delegation and task-switch matrix pending |
-| Privacy and scope | Fixture only (live runs used permitted fixture content) |
-| Store/read/sync compatibility | SQLite only; Postgres/sync unverified |
+- **COOD-131** usefulness comparison needs the Epic 5 / COOD-108 baseline. Natural provider overflow is unobserved (only an injected context-limit error was).
+- **COOD-135** consumes Epic 3's COOD-106 authority contract.
+- **COOD-133** Postgres/team needs a Postgres instance for isolated fixtures and a runtime demonstration; none is installed here (installing one is a download you approve).
+- **COOD-134** Codex checkpoints needs a decision on how to run Codex hooks in isolation: the CLI uses your real `CODEX_HOME` for auth, and its hook trust gate would need `--dangerously-bypass-hook-trust` or an isolated, signed-in `CODEX_HOME`.
+- **COOD-116** (Epic 2) desktop hook retest needs a session in your installed desktop app after `coodra agent repair claude`.
 
-Enabling it (local solo only): add `"checkpoint": { "stop": "request" }` to `.coodra/config.json` **and** use plugin hooks that forward `tool_response.type` and `tool_response.filePath` (see Revision 3). To disable, remove the key or set `"off"`; the old Claude compaction blocker does not come back.
+Enabling it (local solo only): `"checkpoint": { "stop": "request" }` in `.coodra/config.json` plus current plugin hooks (`coodra agent add claude`, or `coodra agent repair claude` on an older install). To disable, remove the key or set `"off"`; the old Claude compaction blocker does not come back.
 
 ## Jira delivery breakdown — 23 November 2026
 
@@ -275,7 +270,7 @@ COOD-117 consumes Epic 1 attempt/snapshot/persisted-result evidence for observab
 
 ## Next implementation step
 
-Revision 3 closed the main-agent Stop/save/recovery/manual-compaction feasibility question on one pinned host and is committed. Revision 4 implements local source/author and source-time task association. Revision 5 adds the local Epic 3 reporting contract without invented endorsement. Next: independently correlated authority and authorized lifecycle resolution, live task-switch/delegation checks, automatic/error-recovery compaction and interactive checks, then Postgres/team and Codex verification. Remaining acceptance cases above still apply. Epic 1 is not complete.
+See "Current state at a glance" at the top: it lists what remains and what each remaining item waits on. Do not mark Epic 1 complete from baseline tests, a saved recap or a passing live matrix alone.
 
 ## Revision 1 verification
 
@@ -422,3 +417,30 @@ The final request-on source session is `f375c184-b68f-42c5-af00-202eedb41386`; i
 Validation: **444 integration tests across 52 files**, **374 unit tests across 33 files**, MCP typecheck/build and changed-TypeScript Biome passed. Three new integration cases cover delayed persistence, bounded expiry and superseded-reminder exhaustion. The native on/off/block matrix passes its assertions. Startup SessionStart MCP unavailability and SessionEnd MCP disconnection remain visible limits; this work does not claim to resolve them.
 
 Next COOD-131 item: checkpoint usefulness comparison against the Epic 5/COOD-108 baseline, followed by existing-install hook refresh/upgrade acceptance. Natural provider overflow is still separately unverified; all COOD-132–135 and Epic 3 authority/version boundaries from Revision 6 remain pending. Epic 1 stays In Progress.
+
+
+## Revision 8 — delegated authoring, task attribution, recovery identity and upgrade refresh
+
+30 November 2026, Claude Code 2.1.330 with real inference (`claude-sonnet-5-5`), isolated store, receiver, user home and Context Pack mirrors; reproducible harnesses under `scripts/acceptance/`. No production installation, deployment or push.
+
+Defects found live and fixed (each with a regression test):
+
+1. **Recovering author cited its own Run.** A new session finishing an interrupted checkpoint passed its own `runId` to `save_context_pack`; the server correctly refused the cross-Run citation, so nothing was covered. `checkpoint_snapshot` `saveWith` now carries `runId` (the source Run), and the Stop request and recovery note name it.
+2. **Author identity was null without `get_run_id`.** A native lifecycle hook on a stdio transport (one agent session per connection) now binds that transport to the Run its hooks resolve, only when nothing is bound and never on shared HTTP transports.
+3. **`get_run_id` without `agentSessionId` minted a second Run.** It keyed the Run on the transport id, so `bind_work_pack` landed on an orphan Run and the session's real Writes stayed unbound. When the transport is already bound to a Run in the same project, `get_run_id` now returns it.
+4. **Upgrades kept stale hooks.** `coodra agent add` refused to overwrite an existing `hooks.json` without `--force`, and `coodra upgrade` does not re-wire agents, so upgraded users kept hooks that never forward `tool_response` and checkpoint requests never fired. A `hooks.json` whose every hook is an earlier Coodra `lifecycle_event` call is now refreshed; a file with any other hook still needs `--force`. Doctor check 28 reads the version Claude Code actually loads (`installed_plugins.json`) and reports stale hooks.
+
+Live results:
+
+| Harness | Case | Result |
+| --- | --- | --- |
+| `delegation-task-switch` | Agent binds `task-a`, writes, binds `task-b`, writes, binds `task-a`, writes; checkpoint saved | Each Write kept the binding accepted at its own pre-tool receipt (A, B, A); covered; pack linked exactly A and B. `get_run_id` was called without `agentSessionId` and returned the native session Run |
+| `delegation-task-switch` | Main agent delegates checkpoint authoring to a subagent | Covered; SubagentStart/Stop stored; all three Coodra MCP results in telemetry came from a child `agent_id`, none from the main agent; transcript shows `save_context_pack` inside the Agent tool |
+| `checkpoint-diagnostics` | Covered, bypass, kill-and-recover | All six checks passed after fixes 1–2 (Epic 2 Revision 12) |
+
+Evidence: `evidence/epic-1-cood-132-delegation-task-switch-2026-11-30.json`, `evidence/epic-2-cood-117-checkpoint-diagnostics-2026-11-30.json`.
+
+Limits: a subagent shares its parent's stdio transport, so the checkpoint author field cannot distinguish child from parent; telemetry `agent_id` and hooks are the observable child identity. One model, one run per case. The upgrade refresh is fixture-tested through the real installer code path without a CLI runner; the `claude plugin install` path copies the refreshed marketplace source but was not run against a real user installation.
+
+Verification (30 November 2026, all run in this session): MCP unit 377 and integration 448; CLI unit 681 and integration 110 passed, 1 failed, 11 skipped (the failure, uninstall `daemon:` idempotency, also fails with these changes stashed and depends on daemon state on this machine); shared 463; db unit 178 and integration 82 (15 Postgres cases skipped: no `DATABASE_URL`); lifecycle 65; web 93. Typechecks for shared, db, lifecycle, MCP server, CLI and web pass; Biome passes on changed files.
+
