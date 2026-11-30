@@ -51,6 +51,15 @@ export function setHomeEnvKey(coodraHome: string, key: string, value: string | n
   return { changed: true };
 }
 
+/**
+ * The persisted machine choice. `1` enabled; `0` an explicit opt-out that install and upgrade must not
+ * override; absent means the user never chose (new installs default to enabled).
+ */
+export function readTelemetryChoice(coodraHome: string): 'enabled' | 'disabled' | 'unset' {
+  const value = readHomeEnvKey(coodraHome, TELEMETRY_FLAG);
+  return value === '1' ? 'enabled' : value === '0' ? 'disabled' : 'unset';
+}
+
 export function readHomeEnvKey(coodraHome: string, key: string): string | null {
   try {
     const text = readFileSync(join(coodraHome, '.env'), 'utf8');

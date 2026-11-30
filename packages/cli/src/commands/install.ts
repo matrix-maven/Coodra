@@ -23,7 +23,15 @@ import {
 import { openLocalDb } from '../lib/open-local-db.js';
 import { readTeamConfig, writeTeamConfig } from '../lib/team-config.js';
 import { upsertEnvKey } from '../lib/team-init/finalize-config.js';
+import { readTelemetryChoice, setHomeEnvKey, TELEMETRY_FLAG } from '../lib/telemetry-env.js';
+import {
+  applyHarnessTelemetry,
+  type HarnessConfigOutcome,
+  harnessConfigPaths,
+  telemetryHarnessesFor,
+} from '../lib/telemetry-harness-config.js';
 import { commandTitle, hintLine, pc, terminalWidth } from '../ui/index.js';
+import { TELEMETRY_EXPLANATION } from './telemetry.js';
 
 export interface InstallOptions {
   readonly dryRun?: boolean;
@@ -35,6 +43,11 @@ export interface InstallOptions {
   readonly graphifyProbeUv?: () => Promise<boolean>;
   readonly graphifyVerify?: (pythonPath: string) => Promise<VerifyResult>;
   readonly platform?: NodeJS.Platform;
+  /**
+   * COOD-124: `false` (`--no-telemetry`) opts out of default native telemetry and records the choice so
+   * later installs and upgrades keep it off. Omitted: enable unless the user opted out before.
+   */
+  readonly telemetry?: boolean;
 }
 
 export interface InstallIO {
@@ -144,6 +157,37 @@ export async function runInstallCommand(
     });
   }
 
+  // COOD-124: metadata-only native telemetry is on by default for supported installed harnesses, unless the
+  // user opted out (now or earlier). The explicit choice is persisted so upgrades/reinstalls never re-enable it.
+  const telemetryPort = Number(portFromEnv(env, 'MCP_SERVER_PORT', '3100'));
+  const telemetryPaths = harnessConfigPaths(userHome, coodraHome);
+  const priorChoice = readTelemetryChoice(coodraHome);
+  let telemetryState: 'enabled' | 'opted_out' | 'kept_opted_out';
+  let telemetryOutcomes: HarnessConfigOutcome[] = [];
+  if (options.telemetry === false) {
+    telemetryState = 'opted_out';
+    if (!dryRun) setHomeEnvKey(coodraHome, TELEMETRY_FLAG, '0');
+    telemetryOutcomes = applyHarnessTelemetry(
+      'unconfigure',
+      ['claude_code', 'codex'],
+      telemetryPaths,
+      telemetryPort,
+      dryRun,
+    ).filter((o) => o.action !== 'absent');
+  } else if (priorChoice === 'disabled') {
+    telemetryState = 'kept_opted_out';
+  } else {
+    telemetryState = 'enabled';
+    if (!dryRun) setHomeEnvKey(coodraHome, TELEMETRY_FLAG, '1');
+    telemetryOutcomes = applyHarnessTelemetry(
+      'configure',
+      telemetryHarnessesFor(detected),
+      telemetryPaths,
+      telemetryPort,
+      dryRun,
+    );
+  }
+
   const manifest = await recordMachineManifest({
     home: coodraHome,
     entries: [
@@ -182,6 +226,7 @@ export async function runInstallCommand(
             agents: manifest.agents,
           },
           graphifyRuntime,
+          telemetry: { state: telemetryState, harnesses: telemetryOutcomes },
           detectedAgents: detected,
           next: ['coodra start', 'coodra doctor', 'coodra agent add <agent>', 'coodra init'],
         },
@@ -213,6 +258,27 @@ export async function runInstallCommand(
     }
   } else {
     io.writeStdout(`\n${pc.gray('·')} No supported agent config homes detected yet.\n`);
+  }
+
+  io.writeStdout(`\n${pc.bold('Native telemetry')}\n`);
+  if (telemetryState === 'enabled') {
+    io.writeStdout(`  ${pc.green('✓')} On by default (metadata only, local only).\n`);
+    io.writeStdout(`${TELEMETRY_EXPLANATION}\n`);
+    for (const o of telemetryOutcomes) {
+      const mark = ['conflict', 'error', 'kept'].includes(o.action) ? pc.yellow('!') : pc.green('✓');
+      io.writeStdout(`  ${mark} ${o.harness === 'claude_code' ? 'Claude Code' : 'Codex'}: ${o.notes}\n`);
+    }
+    io.writeStdout(
+      `  Restart Claude Code / Codex to apply. Turn it off: ${pc.cyan('coodra telemetry disable')} (or install with --no-telemetry).\n`,
+    );
+  } else if (telemetryState === 'opted_out') {
+    io.writeStdout(
+      `  ${pc.gray('·')} Off (--no-telemetry). Kept off on future installs; enable with coodra telemetry enable.\n`,
+    );
+  } else {
+    io.writeStdout(
+      `  ${pc.gray('·')} Off — you opted out earlier, so install left it off. Enable: coodra telemetry enable\n`,
+    );
   }
 
   io.writeStdout(`\n${hintLine('Next: run `coodra start` to launch the local Coodra services.')}\n`);

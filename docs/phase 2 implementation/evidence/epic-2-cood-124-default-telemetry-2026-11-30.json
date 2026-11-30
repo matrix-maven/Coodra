@@ -1,0 +1,84 @@
+{
+  "claude": "2.1.330 (Claude Code)",
+  "model": "claude-haiku-5-5",
+  "port": 3199,
+  "cases": {
+    "repo-a": {
+      "exit": 0,
+      "session": "bb84a734-9f82-4747-8e8a-7c938b28b729"
+    },
+    "repo-b": {
+      "exit": 0,
+      "session": "13ce8171-5e5e-492b-9ab1-e40a264d2dd0"
+    },
+    "repo-unregistered": {
+      "exit": 0,
+      "session": "8f5b756a-e9ef-4bb0-b673-b51225361db6"
+    },
+    "receiver-down": {
+      "exit": 0,
+      "session": "41ad0211-35fe-4f97-a510-80b3391c4175"
+    },
+    "codex-unregistered": {
+      "exit": 0
+    }
+  },
+  "codexVersion": "codex-cli 0.171.0-alpha.13.2",
+  "sessions": {
+    "13ce8171-5e5e-492b-9ab1-e40a264d2dd0": {
+      "harness": "claude_code",
+      "events": 14,
+      "projects": [
+        "live-repo-b"
+      ],
+      "runs": 1
+    },
+    "8f5b756a-e9ef-4bb0-b673-b51225361db6": {
+      "harness": "claude_code",
+      "events": 7,
+      "projects": [
+        "None"
+      ],
+      "runs": 1
+    },
+    "bb84a734-9f82-4747-8e8a-7c938b28b729": {
+      "harness": "claude_code",
+      "events": 14,
+      "projects": [
+        "live-repo-a"
+      ],
+      "runs": 1
+    },
+    "01a22c58-30bb-7600-bf35-1752ecbb80e5": {
+      "harness": "codex",
+      "events": 10,
+      "projects": [
+        "None"
+      ],
+      "runs": 1
+    }
+  },
+  "contentKeyHits": [],
+  "nativeTelemetryQueued": 11,
+  "checks": {
+    "repo-a exit 0": true,
+    "repo-a events received": true,
+    "repo-a attributed to live-repo-a only": true,
+    "repo-b exit 0": true,
+    "repo-b events received": true,
+    "repo-b attributed to live-repo-b only": true,
+    "repo-unregistered exit 0": true,
+    "repo-unregistered events received": true,
+    "repo-unregistered attributed to None only": true,
+    "receiver down: session still exits 0": true,
+    "no content attributes stored": true,
+    "codex exit 0": true,
+    "codex events received, unattributed": true
+  },
+  "date": "2026-11-30",
+  "notes": [
+    "Real Claude Code and Codex sessions; real inference with a small budget; isolated receiver/store/user home.",
+    "nativeTelemetryQueued counts native_telemetry jobs still in the outbox when the harness stopped its receiver; those rows were not persisted in this run.",
+    "Desktop restart, existing-install upgrade on a real machine and the installed launchd daemon were not exercised."
+  ]
+}

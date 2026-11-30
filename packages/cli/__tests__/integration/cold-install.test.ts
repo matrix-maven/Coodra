@@ -112,7 +112,14 @@ describe('cold install — bundled binary works end-to-end', () => {
     expect(envBody).toMatch(/LOCAL_HOOK_SECRET=[0-9a-f]{64}/);
     expect(envBody).toContain('MCP_SERVER_PORT=3100');
 
-    await expect(stat(join(claudeHome, '.claude', 'settings.json'))).rejects.toThrow();
+    // COOD-124: the only user-level Claude change install makes is the default metadata-only telemetry
+    // exporter (neutral endpoint) — no plugin, MCP or hook wiring until `coodra agent add`.
+    const claudeSettings = JSON.parse(await readFile(join(claudeHome, '.claude', 'settings.json'), 'utf8'));
+    expect(Object.keys(claudeSettings)).toEqual(['env']);
+    expect(claudeSettings.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT).toBe(
+      'http://127.0.0.1:3100/telemetry/claude_code/v1/logs',
+    );
+    expect(envBody).toContain('COODRA_TELEMETRY_ENABLED=1');
     await expect(stat(join(cwd, 'docs', 'feature-packs', 'cold-install'))).rejects.toThrow();
   }, 30_000);
 

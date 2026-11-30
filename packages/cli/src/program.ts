@@ -328,6 +328,10 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
     .command('install')
     .description('Install or repair machine-level Coodra runtime state (~/.coodra, data.db, runtime env).')
     .option('--dry-run', 'Print what install would prepare without touching disk.')
+    .option(
+      '--no-telemetry',
+      'Do not enable native Claude Code/Codex telemetry (metadata only, local); remembered for later installs.',
+    )
     .option('--json', 'Emit structured JSON instead of human-readable text.')
     .action(async (opts: InstallOptions) => {
       await installRunner(opts, options.installIO);

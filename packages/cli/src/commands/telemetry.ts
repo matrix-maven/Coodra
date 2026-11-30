@@ -1,15 +1,29 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import { EXIT_OK, EXIT_USER_RECOVERABLE } from '../exit-codes.js';
 import { resolveCoodraHome } from '../lib/coodra-home.js';
+import { detectIDE } from '../lib/detect.js';
 import { loadHomeEnv } from '../lib/load-home-env.js';
+import { openLocalDb } from '../lib/open-local-db.js';
 import {
   claudeCodeEnvSnippet,
   codexConfigSnippet,
   probeReceiver,
   type ReceiverProbe,
-  readHomeEnvKey,
+  readTelemetryChoice,
   setHomeEnvKey,
   TELEMETRY_FLAG,
 } from '../lib/telemetry-env.js';
+import {
+  applyHarnessTelemetry,
+  type HarnessConfigOutcome,
+  harnessConfigPaths,
+  inspectHarnessTelemetry,
+  type TelemetryHarness,
+  telemetryHarnessesFor,
+} from '../lib/telemetry-harness-config.js';
 import { pc } from '../ui/index.js';
 
 /**
@@ -36,6 +50,8 @@ export interface TelemetryIO {
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly probe?: (port: number) => Promise<ReceiverProbe>;
+  /** User home holding `.claude/` and `.codex/` (tests use an isolated one). */
+  readonly userHome?: string;
 }
 
 export const DEFAULT_TELEMETRY_IO: TelemetryIO = {
@@ -77,22 +93,26 @@ export async function runTelemetryCommand(
   const port = mcpPort(home, env, cwd);
 
   if (act === 'enable' || act === 'disable') {
-    const { changed } = setHomeEnvKey(home, TELEMETRY_FLAG, act === 'enable' ? '1' : null);
+    const userHome = io.userHome ?? homedir();
+    const paths = harnessConfigPaths(userHome, home);
+    // `0` is an explicit opt-out that install/upgrade will not override; enabling records `1`.
+    const { changed } = setHomeEnvKey(home, TELEMETRY_FLAG, act === 'enable' ? '1' : '0');
     out(
       `${pc.green('✓')} Native telemetry ${act === 'enable' ? 'enabled' : 'disabled'} in ${home}/.env${
         changed ? '' : ' (already set)'
       }.`,
     );
+    const harnesses: TelemetryHarness[] =
+      act === 'enable' ? telemetryHarnessesFor(await detectIDE({ homeDir: userHome })) : ['claude_code', 'codex'];
+    printHarnessOutcomes(
+      out,
+      applyHarnessTelemetry(act === 'enable' ? 'configure' : 'unconfigure', harnesses, paths, port),
+    );
     out('  Restart the daemon to apply it:  coodra stop && coodra start');
+    out('  Restart Claude Code and Codex (CLI sessions and desktop apps) so they read the new settings.');
     if (act === 'enable') {
-      out('  Then point Claude Code and/or Codex at it:  coodra telemetry env');
-      out(
-        '  Machine-wide setup uses one endpoint: Coodra attributes each session to a project from its registered Run,',
-      );
-      out(
-        '  and keeps unknown sessions unattributed (metadata only, 24 hours, capped). Sessions in folders that do not use',
-      );
-      out('  Coodra reach the receiver too. Opt out any time:  coodra telemetry disable');
+      out(TELEMETRY_EXPLANATION);
+      out('  Opt out any time:  coodra telemetry disable');
     }
     return io.exit(EXIT_OK);
   }
@@ -119,8 +139,11 @@ export async function runTelemetryCommand(
   }
 
   // status
-  const persisted = readHomeEnvKey(home, TELEMETRY_FLAG) === '1' || env[TELEMETRY_FLAG] === '1';
+  const choice = readTelemetryChoice(home);
+  const persisted = choice === 'enabled' || (choice === 'unset' && env[TELEMETRY_FLAG] === '1');
   const live = await (io.probe ?? ((p: number) => probeReceiver(p)))(port);
+  const configured = inspectHarnessTelemetry(harnessConfigPaths(io.userHome ?? homedir(), home), port);
+  const received = await lastReceived(home);
   const state =
     live === 'unreachable'
       ? 'daemon not reachable'
@@ -130,14 +153,69 @@ export async function runTelemetryCommand(
           : 'running with telemetry on, but not persisted (set by hand); run `coodra telemetry enable` to keep it'
         : persisted
           ? 'enabled in config, daemon needs a restart (coodra stop && coodra start)'
-          : 'disabled';
+          : choice === 'disabled'
+            ? 'disabled (your choice; install and upgrade keep it off)'
+            : 'disabled';
   if (options.json === true) {
-    out(JSON.stringify({ persisted, receiver: live, port, state }));
+    out(JSON.stringify({ persisted, choice, receiver: live, port, state, harnesses: configured, received }));
   } else {
     out(`Native telemetry: ${state}`);
-    out(`  persisted in ${home}/.env : ${persisted ? 'yes' : 'no'}`);
+    out(`  persisted in ${home}/.env : ${persisted ? 'yes' : choice === 'disabled' ? 'no (opted out)' : 'no'}`);
     out(`  receiver on :${port}     : ${live}`);
+    for (const harness of ['claude_code', 'codex'] as const) {
+      const last = received[harness];
+      out(
+        `  ${harness === 'claude_code' ? 'Claude Code' : 'Codex      '}              : exporter ${configured[harness].replace(/_/g, ' ')}; ${
+          last === null ? 'nothing received yet' : `last event ${last.lastReceivedAt} (${last.events} stored)`
+        }`,
+      );
+    }
     out('  scope                    : local only, SQLite, never synced; metadata only, no content');
+    out('  Configuration is not proof of capture: "last event" is what the receiver actually stored.');
   }
   return io.exit(EXIT_OK);
+}
+
+export const TELEMETRY_EXPLANATION = [
+  '  What is collected: metadata only — tool names, success/failure, durations, token counts, model ids and cost',
+  '  estimates reported by Claude Code and Codex. Prompts, tool arguments/output, responses and account identifiers',
+  '  are suppressed by the exporter where supported and discarded by Coodra regardless. Stored locally in SQLite',
+  '  (7 days attributed, 24 hours unattributed), never synced. Sessions are attributed to a project only from a',
+  '  registered Coodra Run; others stay unattributed.',
+].join('\n');
+
+export function printHarnessOutcomes(out: (s: string) => void, outcomes: readonly HarnessConfigOutcome[]): void {
+  for (const o of outcomes) {
+    const name = o.harness === 'claude_code' ? 'Claude Code' : 'Codex';
+    const mark =
+      o.action === 'conflict' || o.action === 'error' || o.action === 'kept' ? pc.yellow('!') : pc.green('✓');
+    out(`  ${mark} ${name}: ${o.notes} (${o.path})`);
+  }
+}
+
+async function lastReceived(
+  home: string,
+): Promise<Record<TelemetryHarness, { lastReceivedAt: string; events: number } | null>> {
+  const empty = { claude_code: null, codex: null };
+  const path = join(home, 'data.db');
+  if (!existsSync(path)) return empty;
+  try {
+    const handle = await openLocalDb(path);
+    try {
+      const rows = handle.raw
+        .prepare(
+          'SELECT harness, max(received_at) AS last, count(*) AS n FROM native_telemetry_events GROUP BY harness',
+        )
+        .all() as Array<{ harness: string; last: number; n: number }>;
+      const out: Record<TelemetryHarness, { lastReceivedAt: string; events: number } | null> = { ...empty };
+      for (const row of rows)
+        if (row.harness === 'claude_code' || row.harness === 'codex')
+          out[row.harness] = { lastReceivedAt: new Date(row.last * 1000).toISOString(), events: row.n };
+      return out;
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return empty;
+  }
 }

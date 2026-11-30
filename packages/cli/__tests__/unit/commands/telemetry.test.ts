@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,8 @@ describe('coodra telemetry', () => {
     },
     coodraHome: home,
     cwd: home,
+    // Never touch the real ~/.claude or ~/.codex.
+    userHome: join(home, 'user'),
     env: {},
     probe: async () => 'disabled',
     ...over,
@@ -72,14 +74,56 @@ describe('coodra telemetry', () => {
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  it('enable persists the flag privately and tells the user to restart; disable removes it', async () => {
+  it('enable persists the flag privately and tells the user to restart; disable records an explicit opt-out', async () => {
     await run('enable');
     expect(code).toBe(0);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe('COODRA_TELEMETRY_ENABLED=1\n');
     expect(statSync(join(home, '.env')).mode & 0o777).toBe(0o600);
     expect(out.join('')).toContain('coodra stop && coodra start');
     await run('disable');
-    expect(readFileSync(join(home, '.env'), 'utf8')).toBe('');
+    expect(readFileSync(join(home, '.env'), 'utf8')).toBe('COODRA_TELEMETRY_ENABLED=0\n');
+    out = [];
+    await run('status');
+    expect(out.join('')).toContain('your choice');
+  });
+
+  it('enable configures detected Claude Code and Codex exporters; disable removes only what Coodra wrote', async () => {
+    const user = join(home, 'user');
+    mkdirSync(join(user, '.claude'), { recursive: true });
+    mkdirSync(join(user, '.codex'), { recursive: true });
+    writeFileSync(join(user, '.claude', 'settings.json'), JSON.stringify({ theme: 'dark' }));
+    writeFileSync(join(user, '.codex', 'config.toml'), 'model = "x"\n');
+    await run('enable');
+    const settings = JSON.parse(readFileSync(join(user, '.claude', 'settings.json'), 'utf8'));
+    expect(settings.theme).toBe('dark');
+    expect(settings.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT).toBe('http://127.0.0.1:3100/telemetry/claude_code/v1/logs');
+    expect(readFileSync(join(user, '.codex', 'config.toml'), 'utf8')).toContain('BEGIN COODRA NEUTRAL TELEMETRY');
+    expect(out.join('')).toContain('Restart Claude Code and Codex');
+    out = [];
+    await run('status', { json: true });
+    expect(JSON.parse(out.join('')).harnesses).toEqual({ claude_code: 'configured', codex: 'configured' });
+    await run('disable');
+    expect(JSON.parse(readFileSync(join(user, '.claude', 'settings.json'), 'utf8'))).toEqual({ theme: 'dark' });
+    expect(readFileSync(join(user, '.codex', 'config.toml'), 'utf8')).toBe('model = "x"\n');
+  });
+
+  it('status reports what was actually received, separately from configuration', async () => {
+    const { createDb, migrateSqlite } = await import('@coodra/db');
+    const handle = await createDb({ kind: 'local', sqlite: { path: join(home, 'data.db') } });
+    if (handle.kind !== 'sqlite') throw new Error('sqlite');
+    migrateSqlite(handle.db);
+    handle.raw
+      .prepare(
+        `INSERT INTO native_telemetry_events (id, harness, source, event_name, source_time_unix_nano, source_time_ms, session_id, cost_kind, attributes_json, received_at)
+         VALUES ('n1', 'codex', 'otlp_logs', 'codex.tool_result', '1', 1, 's', 'unavailable', '{}', 1795000000)`,
+      )
+      .run();
+    handle.close();
+    await run('status', { json: true });
+    const status = JSON.parse(out.join(''));
+    expect(status.received.codex).toMatchObject({ events: 1 });
+    expect(status.received.claude_code).toBeNull();
+    expect(status.harnesses.codex).toBe('not_configured');
   });
 
   it('enable keeps an existing .env intact', async () => {

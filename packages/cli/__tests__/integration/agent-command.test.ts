@@ -423,3 +423,23 @@ describe('coodra agent status', () => {
     expect(claude?.files.every((f) => f.state === 'missing')).toBe(true);
   });
 });
+
+describe('COOD-124 telemetry follows agent add/remove', () => {
+  it('adds the Codex exporter only when telemetry is enabled, and removes it with the agent', async () => {
+    const config = join(userHome, '.codex', 'config.toml');
+    const { io: off } = makeIO();
+    await run(() => runAgentAddCommand('codex', baseOptions(), off));
+    const withoutTelemetry = existsSync(config) ? await readFile(config, 'utf8') : '';
+    expect(withoutTelemetry).not.toContain('COODRA NEUTRAL TELEMETRY');
+
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, '.env'), 'COODRA_TELEMETRY_ENABLED=1\n');
+    const { io: on } = makeIO();
+    await run(() => runAgentAddCommand('codex', baseOptions({ force: true }), on));
+    expect(await readFile(config, 'utf8')).toContain('/telemetry/codex/v1/logs');
+
+    const { io: rm } = makeIO();
+    await run(() => runAgentRemoveCommand('codex', baseOptions(), rm));
+    expect(existsSync(config) ? await readFile(config, 'utf8') : '').not.toContain('COODRA NEUTRAL TELEMETRY');
+  });
+});
