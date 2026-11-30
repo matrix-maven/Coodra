@@ -641,6 +641,41 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
     });
   });
 
+  describe('COOD-132 hook-bound stdio transports', () => {
+    it('get_run_id without agentSessionId returns the Run the transport hooks already resolved (live finding)', async () => {
+      const hookOut = await registry.handleCall(
+        'lifecycle_event',
+        {
+          agentType: 'claude_code',
+          rawPayload: { session_id: 'native-stdio', hook_event_name: 'UserPromptSubmit', cwd, prompt: 'x' },
+        },
+        'stdio-live',
+        { agentType: 'claude_code' },
+      );
+      const nativeRun = (hookOut.structuredContent as Out).runId;
+      expect(nativeRun).toContain(':native-stdio:');
+      const got = await registry.handleCall(
+        'get_run_id',
+        { projectSlug: slug, agentType: 'claude_code' },
+        'stdio-live',
+        {
+          agentType: 'claude_code',
+        },
+      );
+      expect((got.structuredContent as Out).runId).toBe(nativeRun);
+      // A transport with no hook binding keeps the legacy transport-keyed behaviour.
+      const other = await registry.handleCall(
+        'get_run_id',
+        { projectSlug: slug, agentType: 'claude_code' },
+        'stdio-other',
+        {
+          agentType: 'claude_code',
+        },
+      );
+      expect((other.structuredContent as Out).runId).toContain(':stdio-other:');
+    });
+  });
+
   describe('COOD-117 read-only checkpoint diagnostics', () => {
     const stopOut = async () => (await fire('Stop')).hookOutput as Out | undefined;
     const diag = () => {

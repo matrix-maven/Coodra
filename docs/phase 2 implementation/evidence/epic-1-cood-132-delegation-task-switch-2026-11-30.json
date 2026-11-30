@@ -1,0 +1,57 @@
+{
+  "date": "2026-11-30",
+  "claude": "2.1.330 (Claude Code)",
+  "model": "claude-sonnet-5-5",
+  "checks": {
+    "task-switch: each Write keeps the binding accepted at its receipt (A, B, A)": true,
+    "task-switch: a covered checkpoint exists": true,
+    "task-switch: pack links exactly the frozen source tasks (A and B)": true,
+    "delegated: checkpoint covered": true,
+    "delegated: subagent lifecycle observed by hooks": true,
+    "delegated: checkpoint MCP calls ran in a child agent (telemetry agent_id), none in the main agent": true,
+    "delegated: save_context_pack called inside the Agent tool (transcript)": true
+  },
+  "taskSwitch": {
+    "writes": [
+      {
+        "file": "a.txt",
+        "association": "bound",
+        "tasks": [
+          "task-a"
+        ]
+      },
+      {
+        "file": "b.txt",
+        "association": "bound",
+        "tasks": [
+          "task-b"
+        ]
+      },
+      {
+        "file": "a2.txt",
+        "association": "bound",
+        "tasks": [
+          "task-a"
+        ]
+      }
+    ],
+    "coveredSnapshots": 1,
+    "packLinks": [
+      "task-a",
+      "task-b"
+    ]
+  },
+  "delegated": {
+    "covered": 1,
+    "subagentHookEvents": 2,
+    "childAgentMcpResults": 3,
+    "mainAgentMcpResults": 0,
+    "saveCalledInsideAgentTool": true
+  },
+  "notes": [
+    "Real Claude Code sessions, isolated store/receiver/user home.",
+    "Earlier runs: one passed task-switch only because the agent used the injected Run id; another exposed that get_run_id without agentSessionId minted a transport-keyed Run, so bindings missed the real evidence. Fixed; this rerun called get_run_id without agentSessionId and got the native Run.",
+    "Delegation evidence: the Agent tool spawned a general-purpose subagent; SubagentStart/Stop hooks stored; all coodra MCP tool results in telemetry carried a child agent_id and none came from the main agent; transcript shows save_context_pack inside the Agent tool.",
+    "Author identity at the MCP layer is the session Run: a subagent shares its parent stdio transport, so child-versus-parent author is not distinguishable in checkpoint metadata; telemetry agent_id is the observable child identity."
+  ]
+}

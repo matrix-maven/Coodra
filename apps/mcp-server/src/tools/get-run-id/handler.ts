@@ -314,6 +314,28 @@ async function insertRun(
   return inserted[0] ?? null;
 }
 
+/** Native session id of the transport's bound Run, when that Run belongs to `projectId`. */
+async function lookupBoundRunSession(
+  deps: GetRunIdHandlerDeps,
+  runId: string,
+  projectId: string,
+): Promise<string | null> {
+  const rows =
+    deps.db.kind === 'sqlite'
+      ? await deps.db.db
+          .select({ projectId: sqliteSchema.runs.projectId, sessionId: sqliteSchema.runs.sessionId })
+          .from(sqliteSchema.runs)
+          .where(eq(sqliteSchema.runs.id, runId))
+          .limit(1)
+      : await deps.db.db
+          .select({ projectId: postgresSchema.runs.projectId, sessionId: postgresSchema.runs.sessionId })
+          .from(postgresSchema.runs)
+          .where(eq(postgresSchema.runs.id, runId))
+          .limit(1);
+  const row = rows[0];
+  return row !== undefined && row.projectId === projectId ? row.sessionId : null;
+}
+
 export function createGetRunIdHandler(deps: GetRunIdHandlerDeps) {
   if (!deps || typeof deps !== 'object') {
     throw new TypeError('createGetRunIdHandler requires a deps object');
@@ -342,7 +364,7 @@ export function createGetRunIdHandler(deps: GetRunIdHandlerDeps) {
     // supplies an agentSessionId, use it as the canonical session-binding
     // value. Otherwise fall back to the transport-generated ctx.sessionId
     // (legacy behaviour preserved for callers that omit the field).
-    const effectiveSessionId = input.agentSessionId ?? ctx.sessionId;
+    let effectiveSessionId = input.agentSessionId ?? ctx.sessionId;
     // Agent-type precedence (field fix 2026-07-12): the transport-resolved
     // identity WINS when it is known. On stdio it comes from the per-agent
     // `COODRA_AGENT_TYPE` stamp `coodra init` wrote into the very config
@@ -395,6 +417,15 @@ export function createGetRunIdHandler(deps: GetRunIdHandlerDeps) {
       }
       projectId = resolved.projectId;
       orgId = resolved.orgId;
+    }
+
+    // COOD-132 live finding (2026-11-30): an agent that calls get_run_id without agentSessionId on a
+    // transport whose native hooks already resolved this project's Run got a second, transport-keyed Run,
+    // and its task bindings landed there instead of on the session's real evidence. When the caller gives no
+    // native session id, reuse the Run this transport is already bound to in the same project.
+    if (input.agentSessionId === undefined && ctx.boundRunId !== undefined && ctx.boundRunId !== null) {
+      const bound = await lookupBoundRunSession(deps, ctx.boundRunId, projectId);
+      if (bound !== null) effectiveSessionId = bound;
     }
 
     // Existing-run path.
