@@ -1,6 +1,7 @@
 import type { DbHandle } from '@coodra/db';
 import type { z } from 'zod';
 import type { ToolContext } from '../../framework/tool-context.js';
+import { checkpointRunAccess } from '../../lib/checkpoint-team.js';
 import { bindWorkPacks, readWorkPackBinding } from '../../lib/work-pack-binding.js';
 import type { bindWorkPackInputSchema, bindWorkPackOutputSchema } from './schema.js';
 export function createBindWorkPackHandler({ db, mode }: { db: DbHandle; mode: 'solo' | 'team' }) {
@@ -8,12 +9,16 @@ export function createBindWorkPackHandler({ db, mode }: { db: DbHandle; mode: 's
     input: z.infer<typeof bindWorkPackInputSchema>,
     ctx: ToolContext,
   ): Promise<z.infer<typeof bindWorkPackOutputSchema>> {
-    if (db.kind !== 'sqlite' || mode !== 'solo')
+    if (db.kind !== 'sqlite')
       return {
         ok: false,
         error: 'unsupported_storage',
-        howToFix: 'Explicit binding history currently supports local solo SQLite.',
+        howToFix: 'Explicit binding history uses the local SQLite store (solo or team mode); this store is not SQLite.',
       };
+    const access = await checkpointRunAccess(db, mode, input.runId);
+    if (access.kind === 'auth_required') return { ok: false, error: 'auth_required', howToFix: access.howToFix };
+    if (access.kind === 'foreign_run')
+      return { ok: false, error: 'run_not_found', howToFix: 'Use a registered source Run.' };
     const run = db.raw.prepare('SELECT project_id FROM runs WHERE id = ?').get(input.runId) as
       | { project_id: string }
       | undefined;

@@ -153,14 +153,16 @@ describe('native lifecycle evidence -> privacy -> durable queue -> exact readbac
     expect(result.missingEventIds).toEqual(['missing-id']);
   });
 
-  it('bounds reads and exposes empty exact selections and unsupported team storage', async () => {
+  it('bounds reads and exposes empty exact selections; team mode reads the local store (COOD-133)', async () => {
     const limited = await read({ limit: 1 });
     expect((limited.events as unknown[]).length).toBeLessThanOrEqual(1);
     expect((await read({ eventIds: [] })).events).toEqual([]);
     const team = new ToolRegistry({ deps: makeFakeDeps() });
     team.register(createReadRunEvidenceToolRegistration({ db, mode: 'team' }));
     const result = await team.handleCall('read_run_evidence', { projectSlug: slug, sourceRunId: runId }, 'team-read');
-    expect(result.structuredContent).toMatchObject({ ok: false, error: 'unsupported_storage' });
+    // Team mode runs on the same local SQLite store; identity and teammate-Run boundaries are covered in
+    // checkpoint-team.test.ts. The result depends on this machine's team identity, so only storage is asserted.
+    expect((result.structuredContent as { error?: string }).error).not.toBe('unsupported_storage');
   });
 
   it('returns failed acceptance to the hook caller if the evidence queue is unavailable', async () => {

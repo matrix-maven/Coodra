@@ -58,6 +58,7 @@ import {
   planStopCheckpoint,
   stopContinuationReason,
 } from '../../lib/checkpoint.js';
+import { enqueueCheckpointSync } from '../../lib/checkpoint-team.js';
 import { selectDiversifiedRecentContextPacks } from '../../lib/context-pack.js';
 import { type DecisionProvenanceView, decisionAuthorityLabel } from '../../lib/decision-provenance.js';
 import { composeTeachingReason, findMotivatingDecisions, pathFromToolInput } from '../../lib/policy-teaching.js';
@@ -969,7 +970,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     const runId = await resolveRunId({ deps, projectSlug, event, ctx });
     // Freeze at hook acceptance before later awaits. A post-result may follow a task switch.
     const sourceBinding =
-      runId !== null && deps.db.kind === 'sqlite' && deps.mode === 'solo'
+      runId !== null && deps.db.kind === 'sqlite'
         ? event.eventPhase === 'post' || event.eventPhase === 'post_tool_use_failure'
           ? toolSourceBinding(deps.db, runId, event.turnId, event.toolName)
           : readWorkPackBinding(deps.db, runId)
@@ -1207,7 +1208,6 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       input.agentType === 'claude_code' &&
       runId !== null &&
       projectSlug !== null &&
-      deps.mode === 'solo' &&
       deps.db.kind === 'sqlite' &&
       resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
     ) {
@@ -1223,6 +1223,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
         );
       // Freeze pending state only; SessionStart/next-prompt restores it.
       freezeForCompaction(deps.db, projectSlug, runId, ctx.now());
+      await enqueueCheckpointSync(deps.db, runId);
     }
     if (hookEventName === 'PreCompact' && input.agentType !== 'claude_code' && runId !== null && projectSlug !== null) {
       const alreadyNudged = await getRunCompactionNudgedAt(deps.db, runId);
@@ -1250,7 +1251,6 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       hookEventName === 'Stop' &&
       runId !== null &&
       projectSlug !== null &&
-      deps.mode === 'solo' &&
       deps.db.kind === 'sqlite' &&
       resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
     ) {
@@ -1261,6 +1261,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
           'Stop evaluated with queued evidence still undrained; it stays uncovered for a later snapshot',
         );
       const plan = planStopCheckpoint(deps.db, projectSlug, runId, ctx.now());
+      if (plan.action !== 'none') await enqueueCheckpointSync(deps.db, runId);
       if (plan.action === 'request') {
         permissionDecision = 'deny';
         reason = stopContinuationReason(plan.snapshot, plan.attempt);
@@ -1626,7 +1627,6 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     const checkpointNote =
       isSessionStartEquivalent &&
       projectSlug !== null &&
-      deps.mode === 'solo' &&
       deps.db.kind === 'sqlite' &&
       resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
         ? pendingCheckpointNote(deps.db, projectSlug)

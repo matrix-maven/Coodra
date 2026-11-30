@@ -7,6 +7,7 @@ import {
   readSnapshot,
   type SnapshotRecord,
 } from '../../lib/checkpoint.js';
+import { checkpointRunAccess, enqueueCheckpointSync } from '../../lib/checkpoint-team.js';
 import type { CheckpointSnapshotInput, CheckpointSnapshotOutput } from './schema.js';
 
 export interface CheckpointSnapshotDeps {
@@ -38,12 +39,16 @@ export function createCheckpointSnapshotHandler({ db, mode }: CheckpointSnapshot
     input: CheckpointSnapshotInput,
     ctx: ToolContext,
   ): Promise<CheckpointSnapshotOutput> {
-    if (mode !== 'solo' || db.kind !== 'sqlite')
+    if (db.kind !== 'sqlite')
       return {
         ok: false,
         error: 'unsupported_storage',
-        howToFix: 'Checkpoint snapshots currently support local solo SQLite only.',
+        howToFix: 'Checkpoint snapshots run on the local SQLite store (solo or team mode); this store is not SQLite.',
       };
+    const access = await checkpointRunAccess(db, mode, input.sourceRunId);
+    if (access.kind === 'auth_required') return { ok: false, error: 'auth_required', howToFix: access.howToFix };
+    if (access.kind === 'foreign_run')
+      return { ok: false, error: 'run_not_found', howToFix: 'Use a Run belonging to the requested project.' };
     const status = checkpointStatus(db, input.projectSlug, input.sourceRunId);
     if (status === null)
       return { ok: false, error: 'run_not_found', howToFix: 'Use a Run belonging to the requested project.' };
@@ -81,6 +86,7 @@ export function createCheckpointSnapshotHandler({ db, mode }: CheckpointSnapshot
           howToFix: 'Only an open snapshot of this source Run can be bypassed.',
         };
       const after = readSnapshot(db, target.id);
+      await enqueueCheckpointSync(db, input.sourceRunId);
       return { ...base, snapshot: after === null ? null : view(after), reused: false, saveWith: null };
     }
     const issued = issueSnapshot(db, input.projectSlug, input.sourceRunId, ctx.now());
@@ -88,6 +94,7 @@ export function createCheckpointSnapshotHandler({ db, mode }: CheckpointSnapshot
       return issued.error === 'run_not_found'
         ? { ok: false, error: 'run_not_found', howToFix: 'Use a Run belonging to the requested project.' }
         : { ok: false, error: 'nothing_uncovered', howToFix: 'All readable evidence is already covered.' };
+    await enqueueCheckpointSync(db, input.sourceRunId);
     return {
       ...base,
       snapshot: view(issued.snapshot),

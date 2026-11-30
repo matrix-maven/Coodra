@@ -37,7 +37,11 @@ export const readRunEvidenceOutputSchema = z.union([
     })
     .strict(),
   z
-    .object({ ok: z.literal(false), error: z.enum(['unsupported_storage', 'run_not_found']), howToFix: z.string() })
+    .object({
+      ok: z.literal(false),
+      error: z.enum(['unsupported_storage', 'auth_required', 'run_not_found']),
+      howToFix: z.string(),
+    })
     .strict(),
 ]);
 

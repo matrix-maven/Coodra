@@ -14,6 +14,7 @@ import type { ToolContext } from '../../framework/tool-context.js';
 import { requireActorIdentityForTeamMode } from '../../lib/actor-identity.js';
 import { acknowledgeSnapshot, readSnapshot } from '../../lib/checkpoint.js';
 import { type CheckpointAuthor, resolveCheckpointAuthor } from '../../lib/checkpoint-author.js';
+import { enqueueCheckpointSync } from '../../lib/checkpoint-team.js';
 import type { ContextPackWriteResult } from '../../lib/context-pack.js';
 import { touchWorkPackActivity } from '../../lib/context-pack.js';
 import { bindWorkPacks, readWorkPackBinding } from '../../lib/work-pack-binding.js';
@@ -386,6 +387,7 @@ export function createSaveContextPackHandler(deps: SaveContextPackHandlerDeps) {
             { snapshotId: snapshot.id, contextPackId: written.id },
             ctx.now(),
           );
+          if (acknowledged.ok) await enqueueCheckpointSync(deps.db, snapshot.sourceRunId);
           checkpoint = acknowledged.ok
             ? {
                 snapshotId: snapshot.id,

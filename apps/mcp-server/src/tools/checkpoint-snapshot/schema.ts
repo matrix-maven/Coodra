@@ -77,6 +77,7 @@ export const checkpointSnapshotOutputSchema = z.union([
       ok: z.literal(false),
       error: z.enum([
         'unsupported_storage',
+        'auth_required',
         'run_not_found',
         'nothing_uncovered',
         'invalid_request',

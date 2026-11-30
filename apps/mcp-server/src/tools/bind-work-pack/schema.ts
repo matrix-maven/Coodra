@@ -24,6 +24,7 @@ export const bindWorkPackOutputSchema = z.union([
       ok: z.literal(false),
       error: z.enum([
         'unsupported_storage',
+        'auth_required',
         'invalid_request',
         'run_not_found',
         'work_pack_not_found',

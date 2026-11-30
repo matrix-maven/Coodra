@@ -536,8 +536,12 @@ export function freezeForCompaction(
 /** Text for SessionStart / post-compaction restore: open (neither covered nor bypassed) snapshots in this project. */
 export function pendingCheckpointNote(db: SqliteDb, projectSlug: string): string | null {
   const rows = db.raw
+    // Team mode: a teammate's Run pulled from the cloud carries its creator; only this machine's own Runs
+    // (no creator stamp) are recovery work here.
     .prepare(`SELECT s.* FROM checkpoint_snapshots s JOIN projects p ON p.id = s.project_id
-      WHERE p.slug = ? AND s.status = 'issued' ORDER BY s.created_at DESC, s.rowid DESC LIMIT 20`)
+      JOIN runs r ON r.id = s.source_run_id
+      WHERE p.slug = ? AND s.status = 'issued' AND r.created_by_user_id IS NULL
+      ORDER BY s.created_at DESC, s.rowid DESC LIMIT 20`)
     .all(projectSlug) as Array<Record<string, unknown>>;
   // Newest open snapshot per source Run only.
   const seen = new Set<string>();

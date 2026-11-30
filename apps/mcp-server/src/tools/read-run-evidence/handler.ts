@@ -1,6 +1,7 @@
 import type { DbHandle } from '@coodra/db';
 import { captureValue, lifecycleEvidenceSchema } from '@coodra/shared';
 import type { ToolContext } from '../../framework/tool-context.js';
+import { checkpointRunAccess } from '../../lib/checkpoint-team.js';
 import type { ReadRunEvidenceInput, ReadRunEvidenceOutput } from './schema.js';
 
 export interface ReadRunEvidenceDeps {
@@ -13,13 +14,17 @@ export function createReadRunEvidenceHandler({ db, mode }: ReadRunEvidenceDeps) 
     input: ReadRunEvidenceInput,
     _ctx: ToolContext,
   ): Promise<ReadRunEvidenceOutput> {
-    // This first evidence reader does not establish a team publication/privacy contract.
-    if (mode !== 'solo' || db.kind !== 'sqlite')
+    // Local store only. In team mode the caller reads only their own Runs; a teammate's pulled Run is not found.
+    if (db.kind !== 'sqlite')
       return {
         ok: false,
         error: 'unsupported_storage',
-        howToFix: 'Run evidence reads currently support local solo SQLite only.',
+        howToFix: 'Run evidence reads use the local SQLite store (solo or team mode); this store is not SQLite.',
       };
+    const access = await checkpointRunAccess(db, mode, input.sourceRunId);
+    if (access.kind === 'auth_required') return { ok: false, error: 'auth_required', howToFix: access.howToFix };
+    if (access.kind === 'foreign_run')
+      return { ok: false, error: 'run_not_found', howToFix: 'Use a Run belonging to the requested project.' };
     const run = db.raw
       .prepare(`SELECT r.id, r.session_id, r.agent_type, r.project_id FROM runs r
       JOIN projects p ON p.id = r.project_id WHERE r.id = ? AND p.slug = ?`)
