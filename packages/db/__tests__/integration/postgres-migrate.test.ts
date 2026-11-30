@@ -22,13 +22,13 @@ const isEnabled = typeof databaseUrl === 'string' && databaseUrl.length > 0;
 
 // Must stay alphabetical: the query below is ORDER BY table_name and compared element-for-element.
 const SCHEMA_TABLES = [
+  'checkpoint_snapshots',
   'context_packs',
   'decisions',
   'external_work_items',
   'features',
   'integration_connections',
   'native_telemetry_events',
-  'checkpoint_snapshots',
   'pending_jobs',
   'policies',
   'policy_decisions',

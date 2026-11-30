@@ -17,6 +17,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createTeamRowsPuller } from '../../src/lib/team-rows-puller.js';
+import { cleanCloud } from './_helpers/clean-cloud.js';
 
 /**
  * Module 04 Phase 4 — Caveat 1 fix. End-to-end pull-tick test against a
@@ -73,30 +74,58 @@ let cloud: PostgresHandle;
     if (local) local.close();
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     if (cloud) {
-      await cloud.raw.unsafe('DELETE FROM run_events');
-      await cloud.raw.unsafe('DELETE FROM policy_decisions');
-      await cloud.raw.unsafe('DELETE FROM decisions');
-      await cloud.raw.unsafe('DELETE FROM context_packs');
-      // Phase F.1 — features rows must clear too; otherwise prior-test
-      // cloud rows leak into the next test's "cloud-empty" assertion.
-      await cloud.raw.unsafe('DELETE FROM features');
-      await cloud.raw.unsafe('DELETE FROM runs');
-      await cloud.raw.unsafe(`DELETE FROM projects WHERE id <> '__global__'`);
+      await cleanCloud(cloud);
     }
   });
 
   /** Mirror a projects row from cloud → local (would normally come from migration tooling). */
   async function mirrorProject(slug: string, orgId: string): Promise<string> {
     await ensureProject(cloud, { slug, orgId, name: slug });
-    await ensureProject(local, { slug, orgId, name: slug });
     const row = (
       await cloud.db.select().from(postgresSchema.projects).where(eq(postgresSchema.projects.slug, slug))
     )[0];
     if (row === undefined) throw new Error('mirrorProject: cloud insert vanished');
-    // Force local row's id to match cloud (so FK joins work both ways).
-    local.raw.prepare('UPDATE projects SET id = ? WHERE slug = ?').run(row.id, slug);
+    // Create the local row with the cloud id (so FK joins work both ways). Renaming the id after creation
+    // fails once project creation seeds rows that reference it.
+    await ensureProject(local, { slug, orgId, name: slug, idOverride: row.id });
     return row.id;
   }
+
+  it('pulls every Context Pack of a Run, including checkpoint metadata (multiple packs per Run)', async () => {
+    const projectId = await mirrorProject('proj-pull-multi', 'org-pull');
+    await cloud.db.insert(postgresSchema.runs).values({
+      id: 'run_multi',
+      projectId,
+      sessionId: 'sess_multi',
+      agentType: 'claude_code',
+      mode: 'team',
+      status: 'in_progress',
+    });
+    const meta = JSON.stringify({ checkpoint: { snapshotId: 'ckpt_1', evidenceDigest: 'd' } });
+    for (const id of ['cp_multi_1', 'cp_multi_2'])
+      await cloud.db.insert(postgresSchema.contextPacks).values({
+        id,
+        runId: 'run_multi',
+        projectId,
+        title: id,
+        content: `# ${id}`,
+        contentExcerpt: id,
+        source: 'agent',
+        meta: id === 'cp_multi_2' ? meta : null,
+      });
+    const puller = createTeamRowsPuller({ localDb: local, cloudDb: cloud, intervalMs: 60_000, skipInitialTick: true });
+    try {
+      expect((await puller.tickOnce()).contextPacks).toBe(2);
+      const rows = local.raw
+        .prepare("SELECT id, meta FROM context_packs WHERE run_id = 'run_multi' ORDER BY id")
+        .all() as Array<{ id: string; meta: string | null }>;
+      expect(rows.map((r) => r.id)).toEqual(['cp_multi_1', 'cp_multi_2']);
+      expect(JSON.parse(rows[1]?.meta ?? '{}').checkpoint.snapshotId).toBe('ckpt_1');
+      expect((await puller.tickOnce()).contextPacks).toBe(0);
+    } finally {
+      await puller.stop();
+    }
+  });
 
   it('pulls runs + decisions + context_packs newer than local high-water-mark', async () => {
     const projectId = await mirrorProject('proj-pull-1', 'org-pull');

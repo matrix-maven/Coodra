@@ -383,7 +383,7 @@ export function createTeamRowsPuller(deps: TeamRowsPullerDeps): TeamRowsPullerHa
             (id, run_id, project_id, title, content, content_excerpt,
              source, meta, created_by_user_id, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(run_id) DO NOTHING
+          ON CONFLICT(id) DO NOTHING
         `);
         const r = stmt.run(
           row.id,
