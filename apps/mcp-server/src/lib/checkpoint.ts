@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DbHandle } from '@coodra/db';
-import { lifecycleEvidenceSchema, type WorkPackBinding } from '@coodra/shared';
+import {
+  CHECKPOINT_LIFECYCLE_MARKERS,
+  CHECKPOINT_MUTATING_TOOLS,
+  lifecycleEvidenceSchema,
+  type WorkPackBinding,
+} from '@coodra/shared';
 import { type CheckpointAuthor, checkpointAuthorSchema } from './checkpoint-author.js';
 
 /**
@@ -17,16 +22,8 @@ export const MAX_SNAPSHOT_EVENTS = 200;
 export const MAX_CONTINUATION_REQUESTS = 2;
 /** Tools whose proven-successful result is meaningful mutation evidence. Shell is deliberately absent. */
 /** Content-free lifecycle markers: never evidence worth a checkpoint, so repeated Stops cannot self-trigger one. */
-const LIFECYCLE_MARKERS = new Set([
-  'SessionStart',
-  'Stop',
-  'StopFailure',
-  'SessionEnd',
-  'PreCompact',
-  'UserPromptSubmit',
-  'Notification',
-]);
-const MUTATING_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+const LIFECYCLE_MARKERS = CHECKPOINT_LIFECYCLE_MARKERS;
+const MUTATING_TOOLS = CHECKPOINT_MUTATING_TOOLS;
 
 export interface SnapshotEvidenceItem {
   readonly workPackBinding?: WorkPackBinding;

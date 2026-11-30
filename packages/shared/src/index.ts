@@ -1,6 +1,8 @@
 export {
   type CapturedValue,
   type CapturePolicy,
+  CHECKPOINT_LIFECYCLE_MARKERS,
+  CHECKPOINT_MUTATING_TOOLS,
   captureLifecycleEvidence,
   capturePolicySchema,
   captureValue,

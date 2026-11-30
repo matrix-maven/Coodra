@@ -59,6 +59,22 @@ export const lifecycleEvidenceSchema = z
   .strict();
 export type LifecycleEvidence = z.infer<typeof lifecycleEvidenceSchema>;
 
+/**
+ * Content-free lifecycle markers: never evidence worth a checkpoint, so repeated Stops cannot self-trigger one.
+ * Shared by the checkpoint coordinator and read-only diagnostics so both count uncovered evidence the same way.
+ */
+export const CHECKPOINT_LIFECYCLE_MARKERS: ReadonlySet<string> = new Set([
+  'SessionStart',
+  'Stop',
+  'StopFailure',
+  'SessionEnd',
+  'PreCompact',
+  'UserPromptSubmit',
+  'Notification',
+]);
+/** Tools whose proven-successful result is meaningful mutation evidence. Shell is deliberately absent. */
+export const CHECKPOINT_MUTATING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
 export interface CapturedValue {
   readonly state: 'captured' | 'redacted' | 'omitted' | 'unavailable' | 'truncated';
   readonly value: unknown;

@@ -8,6 +8,8 @@ import { defineConfig } from 'vitest/config';
  * `environment: 'happy-dom'` per the apps/web template.
  */
 export default defineConfig({
+  // Next's tsconfig keeps `jsx: preserve`; transform JSX for server-component render tests.
+  oxc: { jsx: { runtime: 'automatic' } },
   test: {
     include: ['__tests__/unit/**/*.test.ts', '__tests__/unit/**/*.test.tsx'],
     globals: false,

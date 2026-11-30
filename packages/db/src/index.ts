@@ -2,6 +2,13 @@ export {
   type InsertAuditEventArgs,
   insertAuditEvent,
 } from './audit-events.js';
+export {
+  type CheckpointAuthorView,
+  type CheckpointSnapshotView,
+  type EvidenceState,
+  type RunCheckpointDiagnostics,
+  readRunCheckpointDiagnostics,
+} from './checkpoint-diagnostics.js';
 export { buildClaudeNativePermissionsProjection } from './claude-permissions.js';
 export {
   type CreateDbOptions,

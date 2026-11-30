@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrateSqlite, type SqliteHandle } from '@coodra/db';
+import { migrateSqlite, readRunCheckpointDiagnostics, type SqliteHandle } from '@coodra/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolRegistry } from '../../../src/framework/tool-registry.js';
 import {
@@ -605,6 +605,70 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       await fire('PostCompact', { trigger: 'auto' });
       const prompt = (await fire('UserPromptSubmit', { prompt: 'continue please' })).hookOutput as Out;
       expect(JSON.stringify(prompt)).toContain('Interrupted checkpoint capture');
+    });
+  });
+
+  describe('COOD-117 read-only checkpoint diagnostics', () => {
+    const stopOut = async () => (await fire('Stop')).hookOutput as Out | undefined;
+    const diag = () => {
+      const d = readRunCheckpointDiagnostics(db, runId);
+      if (d === null) throw new Error('run missing');
+      return d;
+    };
+    const agrees = async () => {
+      const status = await snapshot('status');
+      expect(diag().coverage.uncovered).toBe(status.uncoveredCount);
+      expect(diag().coverage.uncoveredMeaningful).toBe(status.meaningful);
+    };
+
+    it('reports capture, requests, coverage and bypass consistently with the coordinator', async () => {
+      await agrees();
+      await write('w1');
+      // Queued, not yet persisted: visible as pending, never as covered or meaningful.
+      expect(diag().queue.pending).toBeGreaterThan(0);
+      expect(diag().coverage.uncoveredMeaningful).toBe(false);
+      await drainOutbox(db);
+      await agrees();
+      expect(diag().capture.execution.succeeded).toBe(1);
+      expect(diag().coverage.uncoveredMeaningful).toBe(true);
+
+      expect((await stopOut())?.decision).toBe('block');
+      await drainOutbox(db);
+      expect(diag().stopRequests).toBe(1);
+      const status = await snapshot('status');
+      expect((await save('recap', status.saveWith.checkpoint)).checkpoint.covered).toBe(true);
+      await drainOutbox(db);
+      await agrees();
+      const covered = diag();
+      expect(covered.coverage.uncovered).toBe(0);
+      expect(covered.snapshots).toHaveLength(1);
+      expect(covered.snapshots[0]).toMatchObject({ status: 'covered', requests: 1, stillUncovered: 0 });
+      expect(covered.snapshots[0]?.contextPackId).not.toBeNull();
+      expect(covered.snapshots[0]?.contextPackTitle).toBe('Checkpoint');
+
+      // Later work is uncovered again; an ignored request becomes an explicit bypass that stays uncovered.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      await stopOut();
+      await stopOut();
+      expect((await stopOut())?.decision).toBeUndefined();
+      await drainOutbox(db);
+      await agrees();
+      const bypassed = diag();
+      expect(bypassed.stopRequests).toBe(3);
+      expect(bypassed.snapshots.map((s) => s.status)).toEqual(['covered', 'bypassed']);
+      expect(bypassed.snapshots[1]?.stillUncovered).toBeGreaterThan(0);
+      expect(bypassed.coverage.uncovered).toBeGreaterThan(0);
+    });
+
+    it('is null for an unknown Run and never writes', async () => {
+      expect(readRunCheckpointDiagnostics(db, 'run:missing')).toBeNull();
+      await write('w1');
+      await drainOutbox(db);
+      const before = db.raw.prepare('SELECT count(*) AS n FROM checkpoint_snapshots').get();
+      diag();
+      expect(db.raw.prepare('SELECT count(*) AS n FROM checkpoint_snapshots').get()).toEqual(before);
     });
   });
 });
