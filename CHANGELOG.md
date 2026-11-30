@@ -12,6 +12,8 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Fixed
 
+- **Claude compaction recovery retains queued work and retires superseded reminders.** With checkpoint requests enabled, PreCompact reuses the existing bounded three-second persistence wait before freezing pending evidence, then allows compaction even on timeout. Retry exhaustion also bypasses earlier snapshots whose exact evidence belongs to that attempt; work remains uncovered. Verified with pinned native-host context-error fault injection, not natural provider overflow.
+
 - **Claude plugin-scoped Coodra/Graphify tools no longer capture or policy-check themselves.** Both generated hooks and the server guard recognize native plugin namespaces, while third-party namespaces remain eligible. Refresh installed hooks to pick up the matcher change.
 
 - **Claude Code plugin hooks now forward `tool_response.type` and `tool_response.filePath`.** Without them no tool result could be proven successful, so checkpoint requests could never fire. `Edit` results are now recognised as successful mutations (`MultiEdit` and `NotebookEdit` are not yet). Reinstall or update the plugin hooks to pick this up.

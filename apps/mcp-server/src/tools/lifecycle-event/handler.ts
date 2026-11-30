@@ -1213,6 +1213,14 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     ) {
       // COOD-104: Claude Code's compaction is never blocked on the model's room to summarize (a veto during
       // context-limit recovery fails the user's request, and `trigger: auto` cannot tell the cases apart).
+      // As at Stop, the successful result can still be in the durable outbox. Give local persistence its
+      // existing bounded window before freezing; never wait on inference or veto compaction on timeout.
+      const drained = await awaitPendingEvidence(deps.db, projectSlug, runId);
+      if (drained.stillPending > 0)
+        logger.warn(
+          { event: 'checkpoint_compaction_evidence_still_pending', runId, ...drained },
+          'Compaction proceeded with queued evidence still undrained; it stays uncovered for a later snapshot',
+        );
       // Freeze pending state only; SessionStart/next-prompt restores it.
       freezeForCompaction(deps.db, projectSlug, runId, ctx.now());
     }

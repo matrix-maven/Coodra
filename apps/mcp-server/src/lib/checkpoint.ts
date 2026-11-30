@@ -491,8 +491,17 @@ export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunI
   if (!requested.allowed) {
     // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
     // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
-    for (const row of [...before.members, issued.snapshot])
-      if (row.status === 'issued') bypassSnapshot(db, row.id, now);
+    const members = [...before.members, issued.snapshot];
+    const abandonedIds = new Set(members.flatMap((row) => row.evidence.map((item) => item.id)));
+    // PreCompact may have frozen a smaller, zero-request snapshot before authoring/compaction added evidence.
+    // Retire that reminder only when its exact membership is included in this exhausted attempt. Unrelated or
+    // bounded-out evidence stays open, and bypass never contributes to validated coverage.
+    const older = db.raw
+      .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued'")
+      .all(sourceRunId) as Array<Record<string, unknown>>;
+    for (const row of [...members, ...older.map(rowToSnapshot)])
+      if (row.status === 'issued' && row.evidence.every((item) => abandonedIds.has(item.id)))
+        bypassSnapshot(db, row.id, now);
     return before.bypassed ? { action: 'none', why: 'bypassed' } : { action: 'bypass', snapshot: issued.snapshot };
   }
   return { action: 'request', snapshot: issued.snapshot, attempt: requested.attempt };

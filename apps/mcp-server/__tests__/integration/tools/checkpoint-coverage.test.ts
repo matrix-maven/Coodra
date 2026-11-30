@@ -472,6 +472,39 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect((await stopOut())?.reason).toContain('request 1 of 2');
     });
 
+    it('PreCompact waits for queued successful work before freezing recovery state (observed live)', async () => {
+      await write('queued-before-compact');
+      const drain = new Promise<void>((resolve, reject) => {
+        setTimeout(() => void drainOutbox(db).then(resolve, reject), 150);
+      });
+      try {
+        const pre = (await fire('PreCompact', { trigger: 'auto' })).hookOutput as Out;
+        expect(pre.decision).toBeUndefined();
+        expect(db.raw.prepare('SELECT status, attempts FROM checkpoint_snapshots').all()).toEqual([
+          { status: 'issued', attempts: 0 },
+        ]);
+        const start = (await fire('SessionStart', { source: 'compact' })).hookOutput as Out;
+        expect(JSON.stringify(start)).toContain('Interrupted checkpoint capture');
+        expect(JSON.stringify(start)).toContain(runId);
+      } finally {
+        await drain;
+      }
+    });
+
+    it('PreCompact remains nonblocking when its bounded persistence wait expires', async () => {
+      await write('stalled-before-compact');
+      const pre = await fire('PreCompact', { trigger: 'auto' });
+      expect(pre.permissionDecision).toBe('allow');
+      expect((pre.hookOutput as Out).decision).toBeUndefined();
+      expect(db.raw.prepare('SELECT id FROM checkpoint_snapshots').all()).toEqual([]);
+      expect((await snapshot('status')).queuePending).toBeGreaterThan(0);
+      // Late persistence is still eligible; timeout never marks it covered.
+      await drainOutbox(db);
+      const status = await snapshot('status');
+      expect(status.meaningful).toBe(true);
+      expect(status.uncoveredCount).toBeGreaterThan(0);
+    });
+
     it('PreCompact allows compaction and freezes pending state; SessionStart restores it', async () => {
       await write('w1');
       await drainOutbox(db);
@@ -488,6 +521,26 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(JSON.stringify((await fire('SessionStart', { source: 'compact' })).hookOutput)).not.toContain(
         'Interrupted checkpoint capture',
       );
+    });
+
+    it('retry exhaustion bypasses the earlier compaction snapshot when later evidence supersedes it', async () => {
+      await write('before-compact');
+      await drainOutbox(db);
+      await fire('PreCompact', { trigger: 'auto' });
+      const frozen = await snapshot('status');
+      await readOnly('after-compact');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await stopOut())?.decision).toBeUndefined();
+      const older = db.raw
+        .prepare('SELECT status FROM checkpoint_snapshots WHERE id = ?')
+        .get(frozen.snapshot.snapshotId) as { status: string };
+      expect(older.status).toBe('bypassed');
+      expect(JSON.stringify((await fire('SessionStart', { source: 'compact' })).hookOutput)).not.toContain(
+        'Interrupted checkpoint capture',
+      );
+      expect((await snapshot('status')).uncoveredCount).toBeGreaterThan(0);
     });
 
     it('an older open snapshot fully covered by a later one is not recovery work (observed live)', async () => {
