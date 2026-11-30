@@ -1,0 +1,52 @@
+{
+  "claude": "2.1.330 (Claude Code)",
+  "model": "claude-sonnet-5-5",
+  "session": {
+    "exit": 0,
+    "id": "4ad5d5b5-9a87-463b-8a2b-9788e95f896f"
+  },
+  "local": {
+    "snapshots": [
+      {
+        "id": "ckpt_11f20437-8e91-4d7d-bef6-0c088e41ae3b",
+        "status": "covered",
+        "evidence_digest": "2a639867c5fa8391e935a0ecccd9883c7af55d3310e0b0679f87cda91c2a4d00",
+        "context_pack_id": "cp_3683ab8c-8701-4b19-8e11-61831b812b50"
+      }
+    ],
+    "syncJobsQueued": 14
+  },
+  "cloud": {
+    "snapshots": [
+      {
+        "id": "ckpt_11f20437-8e91-4d7d-bef6-0c088e41ae3b",
+        "status": "covered",
+        "evidence_digest": "2a639867c5fa8391e935a0ecccd9883c7af55d3310e0b0679f87cda91c2a4d00",
+        "context_pack_id": "cp_3683ab8c-8701-4b19-8e11-61831b812b50"
+      }
+    ],
+    "pack": [
+      {
+        "id": "cp_3683ab8c-8701-4b19-8e11-61831b812b50",
+        "meta": "{\"affectedFiles\":[\"notes.txt\"],\"testStatus\":\"skip\",\"openTodos\":[\"Branch, commit and push notes.txt per Coodra policy, if the user approves\"],\"checkpoint\":{\"snapshotId\":\"ckpt_11f20437-8e91-4d7d-bef6-0c088e41ae3b\",\"evidenceDigest\":\"2a639867c5fa8391e935a0ecccd9883c7af55d3310e0b0679f87cda91c2a4d00\",\"author\":{\"runId\":\"run:754a2194-d01f-43aa-9cca-40d492591ede:4ad5d5b5-9a87-463b-8a2b-9788e95f896f:3fae17d1-5cfb-4133-ba27-acb3e85fd8f4\",\"transportSessionId\":\"stdio-caaf204a-cdfd-49e3-b376-34f7186b6bd0\",\"agentType\":\"claude_code\",\"identitySource\":\"transport_binding\"}}}"
+      }
+    ],
+    "syncJobsRemaining": 0,
+    "dead": 0
+  },
+  "checks": {
+    "local: a covered checkpoint exists": true,
+    "local: sync jobs were enqueued in team mode": true,
+    "sync: queue drained with no dead letters": true,
+    "cloud: snapshots match local id/status/digest": true,
+    "cloud: cited pack carries the same checkpoint manifest": true
+  },
+  "postgresDatabase": "coodra_demo_5e02f30f",
+  "date": "2026-11-30",
+  "postgres": "pgvector/pgvector:pg16 (PostgreSQL 16.16) in a local Docker container, dedicated database",
+  "notes": [
+    "Real Claude Code session, real sync daemon, isolated SQLite store; Postgres readback, not HTTP success.",
+    "No Clerk identity: team mode booted with the documented local-development sentinel CLERK_SECRET_KEY and the isolated store has no team login, so the team identity check passed with no actor. A runtime run with a real Clerk team session is still required.",
+    "First attempt failed before the sentinel was set: the team-mode MCP server refuses to boot without Clerk keys, so every hook reported MCP server not connected."
+  ]
+}

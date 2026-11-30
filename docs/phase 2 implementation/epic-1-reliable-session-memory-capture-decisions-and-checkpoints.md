@@ -19,13 +19,14 @@ Branch `codex/cood-104-session-checkpoints`, local commits only: nothing pushed,
 | Decision provenance (Epic 3 minimum) | Local contract (Revision 5); authority/version lifecycle is Epic 3 |
 | Upgrade of existing installs | Earlier Coodra-generated `hooks.json` now refreshes on add/upgrade; doctor flags stale installed hooks (Revision 8). This machine's installed 0.5.14 plugin is stale until `coodra agent repair claude` |
 | Capture/checkpoint diagnostics | Run page panel and read model (Epic 2 COOD-117, live-verified) |
-| Postgres/team, Codex checkpoints | **Not done** (COOD-133, COOD-134) |
+| Team mode and team sync | Checkpoint tools and coordinator run in team mode on the local store; snapshots and cited packs sync to Postgres (Revision 9). Runtime with a real Clerk team session not yet shown |
+| Codex checkpoints | **Not done** (COOD-134) |
 
 Waiting on other epics or on you:
 
 - **COOD-131** usefulness comparison needs the Epic 5 / COOD-108 baseline. Natural provider overflow is unobserved (only an injected context-limit error was).
 - **COOD-135** consumes Epic 3's COOD-106 authority contract.
-- **COOD-133** Postgres/team needs a Postgres instance for isolated fixtures and a runtime demonstration; none is installed here (installing one is a download you approve).
+- **COOD-133** remaining: a runtime run with a real Clerk team login (`coodra login`), Checkpoint diagnostics read from a Postgres-backed (team-hosted) web, and team Decision provenance (Epic 3 owns the authority contract).
 - **COOD-134** Codex checkpoints needs a decision on how to run Codex hooks in isolation: the CLI uses your real `CODEX_HOME` for auth, and its hook trust gate would need `--dangerously-bypass-hook-trust` or an isolated, signed-in `CODEX_HOME`.
 - **COOD-116** (Epic 2) desktop hook retest needs a session in your installed desktop app after `coodra agent repair claude`.
 
@@ -443,4 +444,27 @@ Evidence: `evidence/epic-1-cood-132-delegation-task-switch-2026-11-30.json`, `ev
 Limits: a subagent shares its parent's stdio transport, so the checkpoint author field cannot distinguish child from parent; telemetry `agent_id` and hooks are the observable child identity. One model, one run per case. The upgrade refresh is fixture-tested through the real installer code path without a CLI runner; the `claude plugin install` path copies the refreshed marketplace source but was not run against a real user installation.
 
 Verification (30 November 2026, all run in this session): MCP unit 377 and integration 448; CLI unit 681 and integration 110 passed, 1 failed, 11 skipped (the failure, uninstall `daemon:` idempotency, also fails with these changes stashed and depends on daemon state on this machine); shared 463; db unit 178 and integration 82 (15 Postgres cases skipped: no `DATABASE_URL`); lifecycle 65; web 93. Typechecks for shared, db, lifecycle, MCP server, CLI and web pass; Biome passes on changed files.
+
+## Revision 9 — team mode and team sync (COOD-133)
+
+30 November 2026. Postgres 16.16 (`pgvector/pgvector:pg16`) in a local Docker container, isolated databases.
+
+The MCP server always writes the local SQLite store, also in team mode; the sync daemon carries rows to cloud Postgres. So "team checkpoints" means the local tools running in team mode plus safe sync:
+
+- **Team mode on the local store.** `checkpoint_snapshot`, `read_run_evidence`, `bind_work_pack`, the Stop/compaction coordinator and pre-tool binding capture no longer refuse team mode. Boundary: a verified identity is required (`auth_required` otherwise), and a Run created by another user (a teammate's Run pulled from the cloud) is not found in those tools and is kept out of recovery notes. Postgres-backed stores still return `unsupported_storage`.
+- **Snapshot sync.** `checkpoint_snapshots` is a sync table. Each state change enqueues a job whose id encodes status and request count (retries collapse, changes push). The dispatcher pushes the Run/project chain and a covered snapshot's Context Pack first, then upserts the snapshot without ever regressing a covered/bypassed cloud row to `issued`. Local-only projects stay local.
+- **Pack sync.** The Context Pack push overwrites a cloud row only while it is still `bridge_auto`; an in-place bridge_auto upgrade enqueues a re-push. Before this, an upgraded recap (possibly citing a checkpoint) never reached the cloud and the cloud kept the fallback.
+- **Pull fix (separate commit).** The team puller inserted pulled packs with `ON CONFLICT(run_id)`, which no longer matches a unique key, so every teammate pack failed to arrive (logged only as a warning). It now dedupes on the pack id.
+
+Evidence:
+
+| Check | Result |
+| --- | --- |
+| Postgres suites (previously skipped) | db 97, sync-daemon 18 (4 new checkpoint-sync cases), all passing. Running them also exposed and fixed stale test cleanup and the puller bug above |
+| Team-mode tool tests | Covered checkpoint with a sync job per state; teammate Run refused in all three tools and absent from notes; `auth_required` without identity; solo enqueues nothing |
+| Runtime (`scripts/acceptance/team-sync-checkpoint`) | Real Claude Code 2.1.330 session in team mode saved a covered checkpoint; 14 sync jobs; the real sync daemon drained them with no dead letters; Postgres snapshot id/status/digest equal local; the cited pack in Postgres carries the same checkpoint manifest. Evidence: `evidence/epic-1-cood-133-team-sync-checkpoint-2026-11-30.json` |
+
+Not shown: a runtime run with a real Clerk team session (the demo used the documented local-development sentinel key and no team login), checkpoint diagnostics read from Postgres for a team-hosted web (reports unsupported), team Decision provenance (still rejected explicitly; Epic 3 owns authority), and interrupted schema upgrades.
+
+Verification (all run in this session): MCP unit 377 and integration 452; db unit 178 and Postgres integration 97; sync-daemon unit 16 and Postgres integration 18; CLI unit 681; shared 463; web 93. Typechecks pass for shared, db, lifecycle, MCP server, CLI, web and sync daemon.
 
