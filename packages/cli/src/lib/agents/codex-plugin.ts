@@ -579,13 +579,15 @@ function hooksConfig(): unknown {
       // persistent HTTP daemon fast path, but SessionEnd still waits for
       // the result so stale HTTP sessions can fall back instead of
       // silently skipping finalization.
+      // COOD-134 (observed on Codex 0.171.0-alpha.13.2): Codex clamps SessionEnd hooks to 3s. The hook runner
+      // acknowledges at once and hands finalization to a detached worker, so the clamp cannot cut it short.
       SessionEnd: [
         {
           hooks: [
             {
               type: 'command',
               command,
-              timeout: 20,
+              timeout: 3,
             },
           ],
         },
@@ -599,6 +601,8 @@ function hooksConfig(): unknown {
       // matches SessionEnd's existing tier). No matcher on the last
       // four — Coodra wants full visibility on every trigger/agent type,
       // not a narrowed subset.
+      // COOD-134: Codex rejects `additionalContextLimit` on PermissionRequest and PreCompact (neither event can
+      // emit additionalContext; observed warning on 0.171.0-alpha.13.2), so those two omit it.
       PermissionRequest: [
         {
           matcher: TOOL_MATCHER,
@@ -607,7 +611,6 @@ function hooksConfig(): unknown {
               type: 'command',
               command,
               statusMessage: 'Checking Coodra policy',
-              additionalContextLimit: 3000,
               timeout: 10,
             },
           ],
@@ -620,7 +623,6 @@ function hooksConfig(): unknown {
               type: 'command',
               command,
               statusMessage: 'Checking Coodra context before compaction',
-              additionalContextLimit: 3000,
               timeout: 30,
             },
           ],
@@ -673,6 +675,8 @@ import { fileURLToPath } from 'node:url';
 
 const PLUGIN_ROOT = process.env.PLUGIN_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 const MCP_REQUEST_TIMEOUT_MS = 8000;
+// SessionEnd runs in a detached worker (see below), so finalization can take the time it needs.
+const MCP_SESSION_END_TIMEOUT_MS = 30000;
 // COOD-54: short budget for the HTTP-daemon-first attempt. Kept well
 // under the hooks.json per-event timeout so a slow/unreachable daemon
 // still leaves time for the stdio-spawn fallback within the same hook
@@ -747,7 +751,7 @@ function callLifecycleTool(rawPayload) {
       settled = true;
       child.kill('SIGTERM');
       reject(new Error('coodra_mcp_lifecycle_timeout'));
-    }, MCP_REQUEST_TIMEOUT_MS);
+    }, rawPayload && rawPayload.hook_event_name === 'SessionEnd' ? MCP_SESSION_END_TIMEOUT_MS : MCP_REQUEST_TIMEOUT_MS);
 
     function send(message) {
       child.stdin.write(JSON.stringify(message) + '\\n');
@@ -987,13 +991,33 @@ async function callLifecycleToolViaHttp(rawPayload, coodraHome, port, secret) {
   return attempt.value;
 }
 
-const raw = await readStdin();
+// COOD-134: Codex kills SessionEnd hooks after 3s. Finalization (run diff, auto Context Pack, Work Pack sync)
+// runs in a detached worker that outlives this process; the hook itself replies immediately. The worker gets
+// the payload through its environment and runs the normal HTTP-then-stdio path with its full budgets.
+const WORKER_PAYLOAD_ENV = 'COODRA_HOOK_WORKER_PAYLOAD';
+const isWorker = typeof process.env[WORKER_PAYLOAD_ENV] === 'string';
+const raw = isWorker ? process.env[WORKER_PAYLOAD_ENV] : await readStdin();
 let payload;
 try {
   payload = JSON.parse(raw || '{}');
 } catch {
   process.stdout.write(JSON.stringify(failOpen('invalid_hook_payload')));
   process.exit(0);
+}
+
+if (!isWorker && payload && payload.hook_event_name === 'SessionEnd') {
+  try {
+    const worker = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, [WORKER_PAYLOAD_ENV]: raw || '{}' },
+    });
+    worker.unref();
+    process.stdout.write('{}');
+    process.exit(0);
+  } catch {
+    // Could not start the worker: finalize in this process instead, as before.
+  }
 }
 
 // COOD-54: prefer the persistent HTTP daemon (\`coodra start\` already

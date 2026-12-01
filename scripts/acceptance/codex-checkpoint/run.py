@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'telemetry-default-install'))
 from run import finish  # noqa: E402
@@ -90,21 +91,28 @@ def main():
                              stderr=open(root / 'codex.err', 'w'), start_new_session=True)
     report['exit'] = finish(child, 600)
 
+    warnings = []
+    # SessionEnd finalization runs in a detached worker after Codex exits; give it a moment to land.
+    time.sleep(5)
     items = []
     for line in open(root / 'codex.jsonl'):
         try:
             d = json.loads(line)
         except ValueError:
             continue
+        if d.get('type') == 'item.completed' and d['item'].get('type') == 'error':
+            warnings.append(d['item'].get('message', ''))
         if d.get('type') == 'item.completed' and d['item'].get('type') in ('mcp_tool_call', 'file_change'):
             it = d['item']
             items.append({'type': it['type'], 'tool': it.get('tool'), 'status': it.get('status'),
                           'paths': [c.get('path', '').split('/')[-1] for c in it.get('changes', [])]})
     report['codexItems'] = items
+    report['codexWarnings'] = warnings
 
     db = sqlite3.connect(root / 'coodra' / 'data.db')
     db.row_factory = sqlite3.Row
-    runs = [dict(r) for r in db.execute("SELECT id, agent_type, session_id FROM runs WHERE agent_type = 'codex'")]
+    runs = [dict(r) for r in db.execute(
+        "SELECT id, agent_type, session_id, status, ended_at FROM runs WHERE agent_type = 'codex'")]
     snaps = [dict(r) for r in db.execute(
         'SELECT id, status, attempts, context_pack_id, evidence_json, source_run_id FROM checkpoint_snapshots')]
     covered = [s for s in snaps if s['status'] == 'covered']
@@ -126,6 +134,9 @@ def main():
         'Codex made the checkpoint MCP calls': {'checkpoint_snapshot', 'save_context_pack'} <= {
             i['tool'] for i in items if i['type'] == 'mcp_tool_call' and i['status'] == 'completed'},
         'real ~/.codex config.toml and hooks.json unchanged': before == after,
+        'SessionEnd finalized the Run (detached worker)': bool(runs) and runs[0]['status'] == 'completed'
+        and runs[0]['ended_at'] is not None,
+        'Codex reported no hook timeout clamp': not any('clamping' in w for w in warnings),
     }
     report['checks'] = checks
     (root / 'report.json').write_text(json.dumps(report, indent=2, default=str))
