@@ -476,6 +476,11 @@ function shapeHookOutput(
       }
       return out;
     }
+    case 'Stop':
+      // COOD-134, observed live on Codex 0.171.0-alpha.13.2: `decision: 'block'` + `reason` makes Codex continue
+      // the turn with `reason` as the next prompt; the following Stop arrives with `stop_hook_active: true`.
+      // Only a deny produces it (Coodra's checkpoint request); the attempt budget bounds repeats.
+      return result.permissionDecision === 'deny' && reason !== undefined ? { decision: 'block', reason } : {};
     case 'PostCompact':
       // Pure ack, same choice as Claude Code's PostCompact: compaction
       // has already happened by this point, "stops after compacting"
@@ -1205,13 +1210,13 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
     // SessionStart) — see hooksConfig() in claude-plugin.ts.
     if (
       hookEventName === 'PreCompact' &&
-      input.agentType === 'claude_code' &&
+      (input.agentType === 'claude_code' || input.agentType === 'codex') &&
       runId !== null &&
       projectSlug !== null &&
       deps.db.kind === 'sqlite' &&
       resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request'
     ) {
-      // COOD-104: Claude Code's compaction is never blocked on the model's room to summarize (a veto during
+      // COOD-104 (Claude Code) / COOD-134 (Codex): compaction is never blocked on the model's room to summarize (a veto during
       // context-limit recovery fails the user's request, and `trigger: auto` cannot tell the cases apart).
       // As at Stop, the successful result can still be in the durable outbox. Give local persistence its
       // existing bounded window before freezing; never wait on inference or veto compaction on timeout.
@@ -1225,7 +1230,17 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
       freezeForCompaction(deps.db, projectSlug, runId, ctx.now());
       await enqueueCheckpointSync(deps.db, runId);
     }
-    if (hookEventName === 'PreCompact' && input.agentType !== 'claude_code' && runId !== null && projectSlug !== null) {
+    // COOD-134: with checkpoint requests on, Codex compaction is never vetoed either (`continue: false` would stop
+    // Codex during context-limit recovery); the freeze above keeps the pending state instead.
+    const codexCheckpointsOn =
+      input.agentType === 'codex' && resolveCheckpointPolicy(projectConfig?.checkpoint).stop === 'request';
+    if (
+      hookEventName === 'PreCompact' &&
+      input.agentType !== 'claude_code' &&
+      !codexCheckpointsOn &&
+      runId !== null &&
+      projectSlug !== null
+    ) {
       const alreadyNudged = await getRunCompactionNudgedAt(deps.db, runId);
       if (alreadyNudged === null) {
         const queryDecisions = createQueryDecisionsHandler({ db: deps.db });

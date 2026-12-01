@@ -2,7 +2,7 @@
 
 Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
 
-## Current state at a glance (30 November 2026)
+## Current state at a glance (1 December 2026)
 
 Branch `codex/cood-104-session-checkpoints`, local commits only: nothing pushed, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
 
@@ -20,14 +20,14 @@ Branch `codex/cood-104-session-checkpoints`, local commits only: nothing pushed,
 | Upgrade of existing installs | Earlier Coodra-generated `hooks.json` now refreshes on add/upgrade; doctor flags stale installed hooks (Revision 8). This machine's installed 0.5.14 plugin is stale until `coodra agent repair claude` |
 | Capture/checkpoint diagnostics | Run page panel and read model (Epic 2 COOD-117, live-verified) |
 | Team mode and team sync | Checkpoint tools and coordinator run in team mode on the local store; snapshots and cited packs sync to Postgres (Revision 9). Runtime with a real Clerk team session not yet shown |
-| Codex checkpoints | **Not done** (COOD-134) |
+| Codex checkpoints | Implemented; live on Codex CLI 0.171.0-alpha.13.2: `apply_patch` proof, Stop request, covered save (Revision 10). Codex compaction, desktop app and HTTP-daemon hook path not observed live |
 
 Waiting on other epics or on you:
 
 - **COOD-131** usefulness comparison needs the Epic 5 / COOD-108 baseline. Natural provider overflow is unobserved (only an injected context-limit error was).
 - **COOD-135** consumes Epic 3's COOD-106 authority contract.
 - **COOD-133** remaining: a runtime run with a real Clerk team login (`coodra login`), Checkpoint diagnostics read from a Postgres-backed (team-hosted) web, and team Decision provenance (Epic 3 owns the authority contract).
-- **COOD-134** Codex checkpoints needs a decision on how to run Codex hooks in isolation: the CLI uses your real `CODEX_HOME` for auth, and its hook trust gate would need `--dangerously-bypass-hook-trust` or an isolated, signed-in `CODEX_HOME`.
+- **COOD-134** remaining: Codex compaction and the Codex desktop app, the HTTP-daemon hook path live, checkpoint author identity for Codex (recorded as transport-only), and whether Coodra's Codex plugin should pre-approve its own MCP tools (Codex asks before every MCP call).
 - **COOD-116** (Epic 2) desktop hook retest needs a session in your installed desktop app after `coodra agent repair claude`.
 
 Enabling it (local solo only): `"checkpoint": { "stop": "request" }` in `.coodra/config.json` plus current plugin hooks (`coodra agent add claude`, or `coodra agent repair claude` on an older install). To disable, remove the key or set `"off"`; the old Claude compaction blocker does not come back.
@@ -468,3 +468,34 @@ Not shown: a runtime run with a real Clerk team session (the demo used the docum
 
 Verification (all run in this session): MCP unit 377 and integration 452; db unit 178 and Postgres integration 97; sync-daemon unit 16 and Postgres integration 18; CLI unit 681; shared 463; web 93. Typechecks pass for shared, db, lifecycle, MCP server, CLI, web and sync daemon.
 
+## Revision 10 — Codex checkpoints (COOD-134)
+
+1 December 2026. Codex CLI 0.171.0-alpha.13.2 (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`). Isolation decided with the user: `codex exec --ignore-user-config --ephemeral --dangerously-bypass-hook-trust`, with Coodra's generated hooks and MCP server passed as `-c` overrides. Codex keeps using your sign-in from `CODEX_HOME`, but nothing is registered, trusted or saved there (the harness checks `config.toml` and `hooks.json` are byte-identical afterwards). A project-local `.codex/hooks.json` does not work for this: Codex ignores an untrusted project's config even with the bypass flag.
+
+Observed Codex hook wire shapes (probe, then the acceptance run):
+
+- File edits arrive as `PostToolUse` with `tool_name: "apply_patch"`, the patch text in `tool_input.command`, and a text `tool_response` that begins `Exit code: 0` and contains `Success. Updated the following files:`. A patch Codex rejects before applying fires no `PostToolUse` at all. Shell writes arrive as `Bash` with plain output.
+- `Stop` carries `stop_hook_active` and `last_assistant_message`. Replying `{"decision":"block","reason":…}` makes Codex continue with the reason as its next prompt; the next `Stop` has `stop_hook_active: true`. Codex has no built-in loop cap.
+- Codex warns that it clamps Coodra's 20-second `SessionEnd` hook timeout to 3 seconds, and that `PreCompact` and `PermissionRequest` cannot emit `additionalContext`. Both are pre-existing plugin settings, not changed here; the SessionEnd clamp can cut off run finalization and needs its own follow-up.
+
+Changes:
+
+- **Proof of mutation.** The Codex adapter maps `apply_patch` results to `succeeded` only for that exact success report, `failed` for a non-zero exit code, and `unknown` otherwise. `apply_patch` is a checkpoint mutating tool. Shell output is never proof, even when it says success.
+- **Privacy.** A patch can touch several files; capture now checks every path in the patch envelope, so one private file (for example `.env`) omits the whole patch content.
+- **Stop.** Codex gets the `decision: "block"` reply when Coodra requests a checkpoint; the existing two-request budget is the loop bound.
+- **Compaction.** With `checkpoint.stop: "request"`, Codex `PreCompact` freezes pending state like Claude Code's and is never vetoed. With checkpoints off, Codex keeps the old one-time nudge.
+- **Hook timing.** Stop and PreCompact may wait up to 3 seconds for queued evidence, longer than the hook runner's 800 ms HTTP budget, which would replay the call through the stdio fallback. These two events now get an 8-second HTTP budget and a 30-second hook timeout.
+
+Evidence:
+
+| Check | Result |
+| --- | --- |
+| Adapter and capture tests | `packages/shared/__tests__/unit/hooks/codex-apply-patch.test.ts`, built from the observed payloads: paths, success/failure/unknown, shell never proof, Stop guard, whole-patch privacy exclusion |
+| Lifecycle tests | `apps/mcp-server/__tests__/integration/tools/checkpoint-codex.test.ts`: Codex Stop wire shape and covered save; shell and failed patches do not ask; attempt budget bounds repeated Stops; PreCompact not vetoed and pending state restored at `SessionStart(compact)`; requests off |
+| Live (`scripts/acceptance/codex-checkpoint`) | Real Codex session in a scratch repo through the generated hook runner's stdio path: `apply_patch` created `notes.txt`; Stop requested a checkpoint; Codex called `checkpoint_snapshot` (twice), `read_run_evidence` and `save_context_pack`; the snapshot is covered on the first request with a succeeded `apply_patch` in its evidence and the cited pack carries the manifest; real `~/.codex` unchanged. All 8 checks pass. Evidence: `evidence/epic-1-cood-134-codex-checkpoint-2026-12-01.json` |
+
+Two fixture findings along the way, both correct product behaviour: Coodra's workflow policy told Codex to branch first, which Codex's `workspace-write` sandbox (read-only `.git`) refused, so the agent stopped before editing (the fixture now uses the manual profile); and Codex asks before every MCP tool call, which `approval_policy=never` turns into a refusal (the fixture pre-approves only the Coodra server with `default_tools_approval_mode = "approve"`, the counterpart of the Claude harness's `--allowedTools mcp__coodra__*`). In normal use you approve Coodra's tools in Codex, or configure that per server.
+
+Not shown: Codex compaction (manual or automatic), the Codex desktop app, the HTTP-daemon hook path with a live Codex session, and delegated authoring in Codex. Author identity: the saved pack records the author as `transport_only` with no author Run, because Codex hooks run in their own processes and never bind the agent's MCP connection to the Run (Claude Code's `mcp_tool` hooks do). Coverage does not depend on it.
+
+Verification (all run in this session): shared 469; MCP unit 377 and integration 457; db 178; CLI 681. Typechecks pass for shared, db, MCP server and CLI.

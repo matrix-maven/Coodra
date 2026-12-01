@@ -560,13 +560,15 @@ function hooksConfig(): unknown {
           ],
         },
       ],
+      // COOD-134: Stop may wait up to 3s for queued evidence before planning a checkpoint request, and a stdio
+      // fallback must still fit after a slow HTTP attempt.
       Stop: [
         {
           hooks: [
             {
               type: 'command',
               command,
-              timeout: 10,
+              timeout: 30,
             },
           ],
         },
@@ -619,7 +621,7 @@ function hooksConfig(): unknown {
               command,
               statusMessage: 'Checking Coodra context before compaction',
               additionalContextLimit: 3000,
-              timeout: 10,
+              timeout: 30,
             },
           ],
         },
@@ -677,6 +679,9 @@ const MCP_REQUEST_TIMEOUT_MS = 8000;
 // invocation.
 const HTTP_DAEMON_TIMEOUT_MS = 800;
 const HTTP_SESSION_END_TIMEOUT_MS = 18000;
+// COOD-134: Stop and PreCompact wait (bounded, 3s) for queued evidence; a shorter budget would abandon a call the
+// daemon is still processing and replay it through the stdio fallback.
+const HTTP_CHECKPOINT_TIMEOUT_MS = 8000;
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -947,9 +952,12 @@ async function tryToolCall(port, secret, sessionId, rawPayload) {
     method: 'tools/call',
     params: { name: 'lifecycle_event', arguments: { agentType: 'codex', rawPayload } },
   };
-  const timeoutMs = rawPayload && rawPayload.hook_event_name === 'SessionEnd'
+  const eventName = rawPayload && rawPayload.hook_event_name;
+  const timeoutMs = eventName === 'SessionEnd'
     ? HTTP_SESSION_END_TIMEOUT_MS
-    : HTTP_DAEMON_TIMEOUT_MS;
+    : eventName === 'Stop' || eventName === 'PreCompact'
+      ? HTTP_CHECKPOINT_TIMEOUT_MS
+      : HTTP_DAEMON_TIMEOUT_MS;
   const res = await httpRoundTrip(port, '/mcp', 'POST', headers, body, timeoutMs);
   if (res.statusCode === 404) return { sessionInvalid: true };
   if (res.statusCode < 200 || res.statusCode >= 300) {

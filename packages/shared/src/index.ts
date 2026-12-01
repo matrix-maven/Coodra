@@ -38,6 +38,7 @@ export {
   UnauthorizedError,
   ValidationError,
 } from './errors/index.js';
+export { applyPatchExecution, applyPatchPaths } from './hooks/apply-patch.js';
 export {
   type GenerateRunEventKeyArgs,
   type GenerateRunKeyArgs,

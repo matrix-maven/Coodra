@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { applyPatchPaths } from './hooks/apply-patch.js';
 import type { HookEvent } from './hooks/event.js';
 
 /** Content capture is deliberately separate from native metadata telemetry. */
@@ -73,7 +74,21 @@ export const CHECKPOINT_LIFECYCLE_MARKERS: ReadonlySet<string> = new Set([
   'Notification',
 ]);
 /** Tools whose proven-successful result is meaningful mutation evidence. Shell is deliberately absent. */
-export const CHECKPOINT_MUTATING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+export const CHECKPOINT_MUTATING_TOOLS: ReadonlySet<string> = new Set([
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  // Codex reports every file edit (add, update, delete, move) as apply_patch.
+  'apply_patch',
+]);
+
+function patchPathsOf(event: HookEvent): string[] {
+  if (event.toolName !== 'apply_patch') return [];
+  const input = event.toolInput;
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return [];
+  return applyPatchPaths((input as Record<string, unknown>).command);
+}
 
 export interface CapturedValue {
   readonly state: 'captured' | 'redacted' | 'omitted' | 'unavailable' | 'truncated';
@@ -181,7 +196,8 @@ export function captureLifecycleEvidence(
     event.toolResult !== null && typeof event.toolResult === 'object' && !Array.isArray(event.toolResult)
       ? (event.toolResult as Record<string, unknown>)
       : {};
-  const paths = [event.filePath, result.filePath, result.file_path].filter(
+  // A patch can touch several files: every one of them must pass the privacy and scope checks.
+  const paths = [event.filePath, result.filePath, result.file_path, ...patchPathsOf(event)].filter(
     (path): path is string => typeof path === 'string',
   );
   for (const filePath of paths) {

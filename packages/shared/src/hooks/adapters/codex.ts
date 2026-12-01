@@ -1,3 +1,4 @@
+import { applyPatchExecution, applyPatchPaths } from '../apply-patch.js';
 import type { HookEvent } from '../event.js';
 import { normalizeSessionId } from '../normalize-session-id.js';
 import type { CodexHookPayload } from '../payloads/codex.js';
@@ -49,7 +50,23 @@ export function adaptCodex(payload: CodexHookPayload, options: AdaptCodexOptions
   if (turnId !== undefined) {
     (event as { turnId?: string }).turnId = turnId;
   }
-  const filePath = extractFilePath(payload.tool_input);
+  if (payload.hook_event_name === 'PostToolUse') {
+    event.toolResult = payload.tool_response;
+    // Only apply_patch has a verified success report; shell and other tools stay unknown (never proof).
+    event.executionStatus =
+      payload.tool_name === 'apply_patch' ? applyPatchExecution(payload.tool_response) : 'unknown';
+  }
+  if (payload.stop_hook_active !== undefined) event.stopHookActive = payload.stop_hook_active;
+  if (typeof payload.last_assistant_message === 'string') {
+    (event as { lastAssistantMessage?: string }).lastAssistantMessage = payload.last_assistant_message;
+  }
+  if (payload.permission_mode !== undefined) {
+    (event as { permissionMode?: string }).permissionMode = payload.permission_mode;
+  }
+  const patchInput = payload.tool_input as { command?: unknown } | undefined;
+  const filePath =
+    extractFilePath(payload.tool_input) ??
+    (payload.tool_name === 'apply_patch' ? applyPatchPaths(patchInput?.command)[0] : undefined);
   if (filePath !== undefined) {
     (event as { filePath?: string }).filePath = filePath;
   }
