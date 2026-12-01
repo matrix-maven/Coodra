@@ -28,33 +28,25 @@
     "13ce8171-5e5e-492b-9ab1-e40a264d2dd0": {
       "harness": "claude_code",
       "events": 14,
-      "projects": [
-        "live-repo-b"
-      ],
+      "projects": ["live-repo-b"],
       "runs": 1
     },
     "8f5b756a-e9ef-4bb0-b673-b51225361db6": {
       "harness": "claude_code",
       "events": 7,
-      "projects": [
-        "None"
-      ],
+      "projects": ["None"],
       "runs": 1
     },
     "bb84a734-9f82-4747-8e8a-7c938b28b729": {
       "harness": "claude_code",
       "events": 14,
-      "projects": [
-        "live-repo-a"
-      ],
+      "projects": ["live-repo-a"],
       "runs": 1
     },
     "01a22c58-30bb-7600-bf35-1752ecbb80e5": {
       "harness": "codex",
       "events": 10,
-      "projects": [
-        "None"
-      ],
+      "projects": ["None"],
       "runs": 1
     }
   },

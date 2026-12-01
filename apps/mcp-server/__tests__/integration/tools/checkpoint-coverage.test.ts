@@ -7,6 +7,7 @@ import { ToolRegistry } from '../../../src/framework/tool-registry.js';
 import {
   awaitPendingEvidence,
   MAX_CONTINUATION_REQUESTS,
+  MAX_SNAPSHOT_EVENTS,
   recordContinuationRequest,
 } from '../../../src/lib/checkpoint.js';
 import { createContextPackStore } from '../../../src/lib/context-pack.js';
@@ -629,6 +630,68 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(resumed.snapshot.predecessorId).toBe(status.bypassed[0].snapshotId);
       expect((await save('resumed recap', resumed.saveWith.checkpoint)).checkpoint.covered).toBe(true);
       expect((await snapshot('status')).uncoveredCount).toBe(0);
+    });
+
+    // Verification finding F1 (1 December 2026): a long read-only prefix filled the 200-event bound, so the
+    // request carried no mutation and new work after the bypass could not open a new attempt.
+    it('a long read-only prefix cannot hide the mutation or block new work after a bypass', async () => {
+      for (let i = 0; i < MAX_SNAPSHOT_EVENTS; i++) {
+        await fire('PostToolUse', { tool_name: 'Bash', tool_use_id: `b${i}`, tool_input: { command: 'ls' } });
+        // The test drain is bounded per call; keep the queue short.
+        if (i % 25 === 24) await drainOutbox(db);
+      }
+      await write('w1');
+      await drainOutbox(db);
+      const first = await stopOut();
+      expect(first?.reason).toContain('request 1 of 2');
+      const frozen = (await snapshot('status')).snapshot;
+      expect(frozen.evidence).toHaveLength(MAX_SNAPSHOT_EVENTS);
+      const members = (
+        db.raw.prepare("SELECT evidence_json FROM checkpoint_snapshots WHERE status = 'issued'").get() as {
+          evidence_json: string;
+        }
+      ).evidence_json;
+      expect(members).toContain('"tool":"Write"');
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await stopOut())?.decision).toBeUndefined();
+      // Repeated Stops with no new work neither re-request nor pile up bypass rows.
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect(db.raw.prepare('SELECT status FROM checkpoint_snapshots').all()).toEqual([{ status: 'bypassed' }]);
+      // New meaningful work after the last request opens a new attempt that carries it.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      const fresh = db.raw.prepare("SELECT evidence_json FROM checkpoint_snapshots WHERE status = 'issued'").get() as {
+        evidence_json: string;
+      };
+      expect(fresh.evidence_json).toContain('w2');
+      expect(fresh.evidence_json).not.toContain('w1');
+    }, 30_000);
+
+    // Verification finding F2 (1 December 2026): an explicit bypass before any request left attempt_id null,
+    // so the next Stop requested authoring again for the same evidence.
+    it('an explicit bypass before any request is honored by later Stops until new work arrives', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      await fire('PreCompact', { trigger: 'auto' });
+      const frozen = await snapshot('status');
+      expect(frozen.snapshot.attempts).toBe(0);
+      await snapshot('bypass', { snapshotId: frozen.snapshot.snapshotId, reason: 'user skipped' });
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+      await fire('PreCompact', { trigger: 'auto' });
+      expect(db.raw.prepare('SELECT status FROM checkpoint_snapshots').all()).toEqual([{ status: 'bypassed' }]);
+      // Explicit resume still works...
+      const resumed = await snapshot('issue');
+      expect(resumed.snapshot.predecessorId).toBe(frozen.snapshot.snapshotId);
+      // ...and genuinely new work still gets an automatic request.
+      await snapshot('bypass', { snapshotId: resumed.snapshot.snapshotId, reason: 'still skipped' });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
     });
 
     it('re-emits the pending note on the first prompt after PostCompact (host event sequence PostCompact -> UserPromptSubmit)', async () => {

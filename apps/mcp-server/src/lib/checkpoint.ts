@@ -233,20 +233,61 @@ export function checkpointStatus(db: SqliteDb, projectSlug: string, sourceRunId:
   };
 }
 
+/**
+ * Evidence the automatic paths (Stop, PreCompact) treat as already decided: members of a bypassed snapshot,
+ * unless an explicit `issue` has since reopened them in an open snapshot. Abandoned evidence stays uncovered
+ * and resumable; it just never drives another automatic request or reminder on its own.
+ */
+function abandonedIds(db: SqliteDb, runId: string): Set<string> {
+  const rows = db.raw
+    .prepare("SELECT status, evidence_json FROM checkpoint_snapshots WHERE source_run_id = ? AND status != 'covered'")
+    .all(runId) as Array<{ status: string; evidence_json: string }>;
+  const ids = new Set<string>();
+  const reopened = new Set<string>();
+  for (const row of rows)
+    for (const item of JSON.parse(row.evidence_json) as SnapshotEvidenceItem[])
+      (row.status === 'bypassed' ? ids : reopened).add(item.id);
+  for (const id of reopened) ids.delete(id);
+  return ids;
+}
+
+/**
+ * The bounded slice a snapshot freezes: proven mutations first (so a long read-only prefix can never yield a
+ * request with nothing meaningful in it), then the oldest remaining evidence, kept in original order.
+ */
+function boundedSelection(items: readonly SnapshotEvidenceItem[]): SnapshotEvidenceItem[] {
+  if (items.length <= MAX_SNAPSHOT_EVENTS) return [...items];
+  const keep = new Set(meaningfulItems(items).slice(0, MAX_SNAPSHOT_EVENTS));
+  for (const item of items) {
+    if (keep.size >= MAX_SNAPSHOT_EVENTS) break;
+    keep.add(item);
+  }
+  return items.filter((item) => keep.has(item));
+}
+
 export type IssueResult =
   | { readonly ok: true; readonly snapshot: SnapshotRecord; readonly reused: boolean }
   | { readonly ok: false; readonly error: 'run_not_found' | 'nothing_uncovered' };
 
 /**
- * Freeze the oldest bounded slice of uncovered evidence. Re-issuing with identical membership returns the
- * same open snapshot (a stable authoring attempt), so repeated Stops cannot mint fresh retry budgets.
+ * Freeze a bounded slice of uncovered evidence (see `boundedSelection`). Re-issuing with identical membership
+ * returns the same open snapshot (a stable authoring attempt), so repeated Stops cannot mint fresh retry budgets.
+ * `automatic` (Stop, PreCompact) leaves out abandoned evidence; an explicit `issue` includes it, which resumes it.
  */
-export function issueSnapshot(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): IssueResult {
+export function issueSnapshot(
+  db: SqliteDb,
+  projectSlug: string,
+  sourceRunId: string,
+  now: Date,
+  options: { readonly automatic?: boolean } = {},
+): IssueResult {
   const run = loadRun(db, projectSlug, sourceRunId);
   if (run === null) return { ok: false, error: 'run_not_found' };
   const scan = scanUncovered(db, run);
-  if (scan.items.length === 0) return { ok: false, error: 'nothing_uncovered' };
-  const included = scan.items.slice(0, MAX_SNAPSHOT_EVENTS);
+  const abandoned = options.automatic === true ? abandonedIds(db, run.id) : new Set<string>();
+  const candidates = scan.items.filter((item) => !abandoned.has(item.id));
+  if (candidates.length === 0) return { ok: false, error: 'nothing_uncovered' };
+  const included = boundedSelection(candidates);
   const digest = digestEvidence(included);
   const open = db.raw
     .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' AND evidence_digest = ?")
@@ -298,12 +339,18 @@ export interface AttemptState {
 }
 
 /**
- * Attempt identity (automatic-request budget). A snapshot continues the previous attempt unless it contains a
- * proven-successful mutation *observed after the previous request*. Read-only events, the author's own reads,
- * and a late-delivered mutation (older hook receipt time, already accepted before that request) therefore
- * cannot renew the budget; only genuinely new meaningful work opens a new attempt. Applies per source Run.
+ * Attempt identity (automatic-request budget). A snapshot continues the previous attempt unless the uncovered
+ * work contains a proven-successful mutation *observed after the previous request*. Read-only events, the
+ * author's own reads, and a late-delivered mutation (older hook receipt time, already accepted before that
+ * request) therefore cannot renew the budget; only genuinely new meaningful work opens a new attempt. Novelty is
+ * judged on `candidates` (the full uncovered set the Stop considered), not only on the bounded snapshot, so
+ * new work outside the snapshot bound is still seen. Applies per source Run.
  */
-export function resolveAttempt(db: SqliteDb, snapshot: SnapshotRecord): AttemptState {
+export function resolveAttempt(
+  db: SqliteDb,
+  snapshot: SnapshotRecord,
+  candidates: readonly SnapshotEvidenceItem[] = snapshot.evidence,
+): AttemptState {
   const rows = (
     db.raw
       .prepare(
@@ -317,7 +364,7 @@ export function resolveAttempt(db: SqliteDb, snapshot: SnapshotRecord): AttemptS
   );
   const threshold = previous?.lastRequestAt ?? null;
   const hasNewMeaningfulWork =
-    threshold === null || meaningfulItems(snapshot.evidence).some((item) => (item.observedAtMs ?? 0) > threshold);
+    threshold === null || meaningfulItems(candidates).some((item) => (item.observedAtMs ?? 0) > threshold);
   if (previous === null || previous.attemptId === null || hasNewMeaningfulWork)
     return { attemptId: snapshot.id, used: 0, bypassed: false, members: [] };
   const members = rows.filter((row) => row.attemptId === previous.attemptId);
@@ -330,10 +377,15 @@ export function resolveAttempt(db: SqliteDb, snapshot: SnapshotRecord): AttemptS
 }
 
 /** Count one continuation request against the attempt this snapshot belongs to. */
-export function recordContinuationRequest(db: SqliteDb, snapshotId: string, now: Date = new Date()): RequestResult {
+export function recordContinuationRequest(
+  db: SqliteDb,
+  snapshotId: string,
+  now: Date = new Date(),
+  candidates?: readonly SnapshotEvidenceItem[],
+): RequestResult {
   const snapshot = readSnapshot(db, snapshotId);
   if (snapshot === null || snapshot.status !== 'issued') return { allowed: false, reason: 'exhausted' };
-  const attempt = resolveAttempt(db, snapshot);
+  const attempt = resolveAttempt(db, snapshot, candidates);
   const stamp = db.raw.prepare('UPDATE checkpoint_snapshots SET attempt_id = ? WHERE id = ? AND attempt_id IS NULL');
   if (attempt.bypassed || attempt.used >= MAX_CONTINUATION_REQUESTS) {
     stamp.run(attempt.attemptId, snapshotId);
@@ -476,15 +528,20 @@ export async function awaitPendingEvidence(
 }
 
 export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): StopPlan {
-  const status = checkpointStatus(db, projectSlug, sourceRunId);
-  if (status === null) return { action: 'none', why: 'run_not_found' };
-  if (status.uncoveredCount === 0) return { action: 'none', why: 'nothing_uncovered' };
-  if (!status.meaningful) return { action: 'none', why: 'not_meaningful' };
-  const issued = issueSnapshot(db, projectSlug, sourceRunId, now);
+  const run = loadRun(db, projectSlug, sourceRunId);
+  if (run === null) return { action: 'none', why: 'run_not_found' };
+  const uncovered = scanUncovered(db, run).items;
+  if (uncovered.length === 0) return { action: 'none', why: 'nothing_uncovered' };
+  if (!isMeaningful(uncovered)) return { action: 'none', why: 'not_meaningful' };
+  // Abandoned (bypassed, including an explicit zero-request bypass) evidence never drives another request.
+  const abandoned = abandonedIds(db, run.id);
+  const candidates = uncovered.filter((item) => !abandoned.has(item.id));
+  if (!isMeaningful(candidates)) return { action: 'none', why: 'bypassed' };
+  const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
   if (!issued.ok)
     return { action: 'none', why: issued.error === 'run_not_found' ? 'run_not_found' : 'nothing_uncovered' };
-  const before = resolveAttempt(db, issued.snapshot);
-  const requested = recordContinuationRequest(db, issued.snapshot.id, now);
+  const before = resolveAttempt(db, issued.snapshot, candidates);
+  const requested = recordContinuationRequest(db, issued.snapshot.id, now, candidates);
   if (!requested.allowed) {
     // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
     // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
@@ -527,9 +584,11 @@ export function freezeForCompaction(
   sourceRunId: string,
   now: Date,
 ): SnapshotRecord | null {
-  const status = checkpointStatus(db, projectSlug, sourceRunId);
-  if (status === null || !status.meaningful) return null;
-  const issued = issueSnapshot(db, projectSlug, sourceRunId, now);
+  const run = loadRun(db, projectSlug, sourceRunId);
+  if (run === null) return null;
+  const abandoned = abandonedIds(db, run.id);
+  if (!isMeaningful(scanUncovered(db, run).items.filter((item) => !abandoned.has(item.id)))) return null;
+  const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
   return issued.ok ? issued.snapshot : null;
 }
 

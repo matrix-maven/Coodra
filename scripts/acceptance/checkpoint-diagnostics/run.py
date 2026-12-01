@@ -102,14 +102,17 @@ def main():
         c = claude('Create interrupted.txt containing exactly: interrupted case. Then reply in one short sentence.',
                    root / 'repo-b', 'interrupted')
         deadline = time.time() + 240
+        killed = False
         while time.time() < deadline and c.poll() is None:
             text = (root / 'interrupted.jsonl').read_text() if (root / 'interrupted.jsonl').exists() else ''
             if 'Coodra checkpoint' in text:
                 os.killpg(c.pid, signal.SIGKILL)
+                killed = True
                 break
             time.sleep(0.5)
         c.wait(timeout=30)
-        report['cases']['interrupted'] = {'killedAfterRequest': True, 'session': session_of(root / 'interrupted.jsonl')}
+        # Only true when the signal was actually sent after a visible Stop request (verification finding F3).
+        report['cases']['interrupted'] = {'killedAfterRequest': killed, 'session': session_of(root / 'interrupted.jsonl')}
         time.sleep(3)
         c = claude('Finish the interrupted Coodra checkpoint described in your session context, following its '
                    'instructions exactly, then report whether save_context_pack returned checkpoint.covered true.',
@@ -141,6 +144,7 @@ def main():
         'bypass: explicit bypass after 2 requests, evidence still uncovered': any(
             s['requests'] == 2 for s in snaps('bypass', 'bypassed')) and (diag['bypass'] or {}).get(
             'coverage', {}).get('uncovered', 0) > 0,
+        'interrupted: killed after a visible Stop request': report['cases']['interrupted']['killedAfterRequest'],
         'recovery: covered by a different Run': any(s['authoredElsewhere'] for s in snaps('interrupted', 'covered')),
         'recovery: authoring usage read from the recovering session': any(
             (s.get('authoringUsage') or {}).get('observed') for s in snaps('interrupted', 'covered')),

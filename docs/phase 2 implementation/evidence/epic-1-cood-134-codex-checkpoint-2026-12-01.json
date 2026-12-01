@@ -6,9 +6,7 @@
       "type": "file_change",
       "tool": null,
       "status": "completed",
-      "paths": [
-        "notes.txt"
-      ]
+      "paths": ["notes.txt"]
     },
     {
       "type": "mcp_tool_call",
@@ -52,20 +50,7 @@
         "source_run_id": "run:1f061787-9dbe-4657-bb3a-8c2a1fafd184:01a2309d-8300-79b2-a983-f9494c896ded:989e35b9-9473-477a-b868-736ed5c33f38"
       }
     ],
-    "coveredEvidence": [
-      [
-        "user_prompt",
-        "unknown"
-      ],
-      [
-        "apply_patch",
-        "succeeded"
-      ],
-      [
-        "apply_patch",
-        "unknown"
-      ]
-    ],
+    "coveredEvidence": [["user_prompt", "unknown"], ["apply_patch", "succeeded"], ["apply_patch", "unknown"]],
     "pack": {
       "id": "cp_de1b7421-4ec1-458c-81ea-7837049b81ac",
       "source": "agent",

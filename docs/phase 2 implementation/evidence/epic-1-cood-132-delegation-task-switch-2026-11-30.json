@@ -16,30 +16,21 @@
       {
         "file": "a.txt",
         "association": "bound",
-        "tasks": [
-          "task-a"
-        ]
+        "tasks": ["task-a"]
       },
       {
         "file": "b.txt",
         "association": "bound",
-        "tasks": [
-          "task-b"
-        ]
+        "tasks": ["task-b"]
       },
       {
         "file": "a2.txt",
         "association": "bound",
-        "tasks": [
-          "task-a"
-        ]
+        "tasks": ["task-a"]
       }
     ],
     "coveredSnapshots": 1,
-    "packLinks": [
-      "task-a",
-      "task-b"
-    ]
+    "packLinks": ["task-a", "task-b"]
   },
   "delegated": {
     "covered": 1,

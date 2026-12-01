@@ -4,13 +4,13 @@ Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse
 
 ## Current state at a glance (1 December 2026)
 
-Branch `codex/cood-104-session-checkpoints`, local commits only: nothing pushed, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
+Branch `codex/cood-104-session-checkpoints`, pushed to `origin` for review, not merged, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
 
 | Area | Status |
 | --- | --- |
 | Privacy-gated capture, durable acceptance, bounded evidence reads | Implemented; live on Claude Code 2.1.330 (Revisions 3, 6) |
 | Server-issued snapshots, identity-based coverage, exact-pack readback | Implemented; live save/readback for Write and Edit (Revisions 3, 6) |
-| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8) |
+| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8). Two boundary defects found by independent verification fixed in Revision 11 |
 | Interruption recovery | Live: kill before save and next-session recovery (Revisions 3, 8); kill after save before acknowledgement (Revision 6) |
 | Compaction | Claude `PreCompact` never blocks; manual (Revision 3), automatic (Revision 6) and injected context-limit error recovery (Revision 7) observed. Natural provider overflow not observed |
 | Delegated authoring | Live: a `general-purpose` subagent authored a covered checkpoint (Revision 8). Coodra's author field records the session Run; the child is identified by native telemetry `agent_id` and hooks |
@@ -501,3 +501,21 @@ Two fixture findings along the way, both correct product behaviour: Coodra's wor
 Not shown: Codex compaction (manual or automatic), the Codex desktop app, the HTTP-daemon hook path with a live Codex session, and delegated authoring in Codex. Author identity: the saved pack records the author as `transport_only` with no author Run, because Codex hooks run in their own processes and never bind the agent's MCP connection to the Run (Claude Code's `mcp_tool` hooks do). Coverage does not depend on it.
 
 Verification (all run in this session): shared 469; MCP unit 377 and integration 457; db 178; CLI 683. Typechecks pass for shared, db, MCP server and CLI.
+
+## Revision 11 — fixes from independent verification
+
+1 December 2026. An independent verification of this branch ([report](verification-report-epics-1-2-2026-12-01.md)) reproduced two checkpoint boundary defects with in-memory probes. Both are fixed in `apps/mcp-server/src/lib/checkpoint.ts`.
+
+- **F1: the 200-event bound could hide the work.** A snapshot froze the oldest 200 uncovered events, and whether work was new was judged only inside that slice. With 200 read-only events before a successful Write, the request carried no mutation; after the bypass, a new Write outside the slice could not open a new attempt, and every further Stop added another bypassed row. Now a snapshot takes proven mutations first, then the oldest remaining events, kept in order. Whether work is new is judged on all uncovered evidence the Stop considered, not on the bounded slice.
+- **F2: an explicit bypass before any request was ignored.** A snapshot frozen by `PreCompact` or issued by hand has no attempt until a request is made, so bypassing it did not stop the next Stop from requesting the same evidence again. Now the automatic paths (Stop and `PreCompact`) leave out abandoned evidence (anything in a bypassed snapshot that no explicit `issue` has reopened). An explicit `issue` still includes it, which is how you resume it, and genuinely new work still gets a fresh request.
+- Side effect of both: repeated Stops after a bypass no longer create extra bypassed rows.
+
+Also from the report: the `checkpoint-diagnostics` harness set `killedAfterRequest` to true even when no request had been seen (F3). It now records whether the kill actually happened and checks it. The five evidence JSON files the formatter flagged (F4) are formatted.
+
+| Check | Result |
+| --- | --- |
+| Regression tests | Two new cases in `apps/mcp-server/__tests__/integration/tools/checkpoint-coverage.test.ts`, one per finding. Both fail on the previous code and pass now |
+| Verifier's probes | `evidence/verification-bounded-budget-probe-2026-12-01.mjs`: request 1, request 2, bypass, then `none: bypassed` with no new rows; after the new Write, `request` attempt 1. `evidence/verification-manual-bypass-probe-2026-12-01.mjs`: the next Stop returns `none` |
+| Suites | MCP unit 377, integration 459 (two new); typecheck passes |
+
+Not repeated: the real-model Claude acceptance scripts the report could not run (expired login). These fixes change only the server's choice of what to request, not the hook or host behaviour those scripts exercise.
