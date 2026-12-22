@@ -1,5 +1,7 @@
 # Independent verification: Epic 1 and Epic 2, 1 December 2026
 
+Latest recheck: [re-verification of fix commit 11bbebe](reverification-report-epics-1-2-11bbebe-2026-12-01.md). The original reproductions pass; two additional edge cases remain. The results below are the historical d10dd12 verification.
+
 ## Verdict
 
 **The branch is not fully verified.** The documented unit suites, typechecks, MCP integration suite, and disposable-Postgres suites pass. Real Codex checkpointing and telemetry pass. All three pinned Claude context-limit controls pass against the scripted local API. Two additional checkpoint boundary probes reproduce behavior outside the claimed bypass/retry contract. Real-model Claude acceptance could not be repeated because the existing OAuth token is expired. Five committed evidence JSON files fail Biome formatting.

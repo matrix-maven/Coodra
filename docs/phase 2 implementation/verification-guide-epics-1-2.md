@@ -4,8 +4,8 @@ For an independent verifier, before the pull request is opened. It says what to 
 
 ## Scope
 
-- Branch `codex/cood-104-session-checkpoints`, pushed to `origin`, not merged. Everything to verify is `git log origin/main..HEAD` (from `8e412b0`; the guide itself and the Revision 11 fixes are the latest commits).
-- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–11. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md).
+- Branch `codex/cood-104-session-checkpoints`, pushed to `origin`, not merged. Everything to verify is `git log origin/main..HEAD` (from `8e412b0`; the guide itself and the Revision 11 and 12 fixes are the latest commits).
+- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–12. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md), Revision 12 those of the [re-verification](reverification-report-epics-1-2-11bbebe-2026-12-01.md).
 - [Epic 2 reference](epic-2-capture-verification-telemetry-and-cost-evidence.md) (COOD-105): the status table, "Reviewer checklist", and Revisions 8 and 12–14.
 - [`evidence/`](evidence/): the JSON report of each live run cited in those revisions.
 
@@ -48,7 +48,7 @@ Suites and the counts observed on 1 December 2026:
 | Package | Command | Observed |
 | --- | --- | --- |
 | shared | `pnpm --filter @coodra/shared test:unit` | 469 pass |
-| MCP server | `test:unit` / `test:integration` | 377 / 459 pass |
+| MCP server | `test:unit` / `test:integration` | 377 / 461 pass |
 | db | `pnpm --filter @coodra/db test:unit` | 178 pass |
 | CLI | `pnpm --filter @coodra/cli test:unit` | 683 pass |
 | web | `pnpm --filter @coodra/web-v2 test:unit` | 93 pass (last run 30 November) |

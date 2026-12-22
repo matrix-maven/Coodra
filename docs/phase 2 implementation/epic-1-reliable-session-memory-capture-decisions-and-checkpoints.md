@@ -2,7 +2,7 @@
 
 Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
 
-## Current state at a glance (1 December 2026)
+## Current state at a glance (22 December 2026)
 
 Branch `codex/cood-104-session-checkpoints`, pushed to `origin` for review, not merged, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
 
@@ -10,7 +10,7 @@ Branch `codex/cood-104-session-checkpoints`, pushed to `origin` for review, not 
 | --- | --- |
 | Privacy-gated capture, durable acceptance, bounded evidence reads | Implemented; live on Claude Code 2.1.330 (Revisions 3, 6) |
 | Server-issued snapshots, identity-based coverage, exact-pack readback | Implemented; live save/readback for Write and Edit (Revisions 3, 6) |
-| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8). Two boundary defects found by independent verification fixed in Revision 11 |
+| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8). Two boundary defects found by independent verification fixed in Revision 11, two more found on recheck fixed in Revision 12 |
 | Interruption recovery | Live: kill before save and next-session recovery (Revisions 3, 8); kill after save before acknowledgement (Revision 6) |
 | Compaction | Claude `PreCompact` never blocks; manual (Revision 3), automatic (Revision 6) and injected context-limit error recovery (Revision 7) observed. Natural provider overflow not observed |
 | Delegated authoring | Live: a `general-purpose` subagent authored a covered checkpoint (Revision 8). Coodra's author field records the session Run; the child is identified by native telemetry `agent_id` and hooks |
@@ -519,3 +519,18 @@ Also from the report: the `checkpoint-diagnostics` harness set `killedAfterReque
 | Suites | MCP unit 377, integration 459 (two new); typecheck passes |
 
 Not repeated: the real-model Claude acceptance scripts the report could not run (expired login). These fixes change only the server's choice of what to request, not the hook or host behaviour those scripts exercise.
+
+## Revision 12 — fixes from re-verification
+
+22 December 2026. The [re-verification of Revision 11](reverification-report-epics-1-2-11bbebe-2026-12-01.md) (1 December) confirmed the original fixes and found two related cases. Both reproduced on `11bbebe` and are fixed in `apps/mcp-server/src/lib/checkpoint.ts`.
+
+- **R1: an older open snapshot reopened a later bypass.** Any open snapshot overlapping a bypassed one counted as resuming it, even one issued before the bypass. Now only an explicit `issue` made after the bypass resumes abandoned evidence: the snapshot records which abandoned events it resumed (`resumedIds`, stored beside `omissions_json`, no migration, not returned by the tool). A bypass also closes open snapshots that hold nothing but bypassed evidence, and withdraws the bypassed events from any earlier resume.
+- **R2: new work outside a full snapshot reused the old request counter.** With more than 200 mutations, the snapshot kept the oldest 200, so a new write was left out and the new attempt counted on the old row. The bounded slice now takes the newest mutations first, so new work is inside the snapshot and gets its own row and two requests. Older mutations left out stay uncovered for a later snapshot.
+
+| Check | Result |
+| --- | --- |
+| Regression tests | Two new cases in `checkpoint-coverage.test.ts` (R1 in both bypass orders, R2). Both fail on `11bbebe` and pass now |
+| Verifier's probes | All four, both rounds, behave correctly against the rebuilt server |
+| Suites | MCP unit 377, integration 461; typecheck passes |
+
+Not repeated: the real-model Claude acceptance scripts (see the re-verification report).

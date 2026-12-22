@@ -1,0 +1,328 @@
+{
+  "head": "11bbebe163a59e7fc2fa1f7b84f17fd28bffaf91",
+  "date": "2026-12-01",
+  "logs": "/private/tmp/cood-104-reverification-dec01",
+  "findings": {
+    "F1": "original reproducer passes; further bounded-new-work issue remains",
+    "F2": "original reproducer passes; overlapping snapshot bypass issue remains",
+    "F3": "verified fixed with controlled early exit",
+    "F4": "verified fixed: Biome exit 0, 24 warnings"
+  },
+  "probes": {
+    "original-f1": {
+      "plans": [
+        {
+          "action": "request",
+          "attempt": 1,
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "request",
+          "attempt": 2,
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "bypass",
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        }
+      ],
+      "afterAnotherMutation": {
+        "action": "request",
+        "attempt": 1
+      },
+      "snapshots": [
+        {
+          "status": "bypassed",
+          "attempts": 2
+        },
+        {
+          "status": "issued",
+          "attempts": 1
+        }
+      ],
+      "uncovered": 202
+    },
+    "original-f2": {
+      "explicitBypassSnapshot": "ckpt_2a7568b3-7768-4557-b76a-af9246861dca",
+      "nextStop": {
+        "action": "none"
+      },
+      "rows": [
+        {
+          "id": "ckpt_2a7568b3-7768-4557-b76a-af9246861dca",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        }
+      ]
+    },
+    "overlapping-bypass": {
+      "older": "ckpt_9fbf8e96-f480-4412-a886-26e4307d2736",
+      "bypassed": "ckpt_8eff8182-3042-4742-ba56-b03559d27107",
+      "nextStop": {
+        "action": "request",
+        "attempt": 1,
+        "snapshotId": "ckpt_9fbf8e96-f480-4412-a886-26e4307d2736"
+      },
+      "rows": [
+        {
+          "id": "ckpt_9fbf8e96-f480-4412-a886-26e4307d2736",
+          "status": "issued",
+          "attempts": 1,
+          "attempt_id": "ckpt_9fbf8e96-f480-4412-a886-26e4307d2736"
+        },
+        {
+          "id": "ckpt_8eff8182-3042-4742-ba56-b03559d27107",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        }
+      ]
+    },
+    "new-work-outside-bound": {
+      "first": {
+        "action": "request",
+        "attempt": 1,
+        "id": "ckpt_d6aafc45-a945-403b-98b9-7b4aa9e78919"
+      },
+      "afterNewWork": {
+        "action": "request",
+        "attempt": 1,
+        "id": "ckpt_d6aafc45-a945-403b-98b9-7b4aa9e78919",
+        "containsNew": false
+      },
+      "retry": {
+        "action": "bypass"
+      },
+      "next": {
+        "action": "none"
+      },
+      "rows": [
+        {
+          "id": "ckpt_d6aafc45-a945-403b-98b9-7b4aa9e78919",
+          "status": "bypassed",
+          "attempts": 2,
+          "attempt_id": "ckpt_d6aafc45-a945-403b-98b9-7b4aa9e78919"
+        },
+        {
+          "id": "ckpt_8723eda2-c71a-41a4-910f-7c868a25553a",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": "ckpt_d6aafc45-a945-403b-98b9-7b4aa9e78919"
+        }
+      ]
+    }
+  },
+  "unitAndTypechecks": [
+    {
+      "package": "shared",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 2.1
+    },
+    {
+      "package": "shared",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 2.8
+    },
+    {
+      "package": "db",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 2.5
+    },
+    {
+      "package": "db",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 2.7
+    },
+    {
+      "package": "lifecycle",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 1.9
+    },
+    {
+      "package": "lifecycle",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 1.4
+    },
+    {
+      "package": "cli",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 21.3
+    },
+    {
+      "package": "cli",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 3.9
+    },
+    {
+      "package": "mcp-server",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 4.8
+    },
+    {
+      "package": "mcp-server",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 1.7
+    },
+    {
+      "package": "web-v2",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 1.6
+    },
+    {
+      "package": "web-v2",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 1.5
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "test:unit",
+      "exit": 0,
+      "seconds": 1.1
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "typecheck",
+      "exit": 0,
+      "seconds": 1.2
+    }
+  ],
+  "integration": [
+    {
+      "package": "mcp",
+      "summary": "459 passed (459)"
+    },
+    {
+      "package": "db",
+      "summary": "97 passed (97)"
+    },
+    {
+      "package": "sync",
+      "summary": "18 passed (18)"
+    },
+    {
+      "package": "cli",
+      "summary": "1 failed | 110 passed | 11 skipped (122)"
+    }
+  ],
+  "scriptedContextRecovery": [
+    {
+      "case": "context-request",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "frozenBeforeSummaryWithoutRetrySpent": true,
+        "restoredNoteReachedNextMainRequest": true,
+        "ignoredRequestsBoundedlyBypassed": true
+      }
+    },
+    {
+      "case": "context-off",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "offDidNotRequestOrFreeze": true
+      }
+    },
+    {
+      "case": "context-block",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "blockingControlFailedRequest": true
+      }
+    }
+  ],
+  "claudeModelAuth": "existing token expiry checked read-only: still expired; real Claude inference not rerun",
+  "lint": {
+    "exit": 0,
+    "warnings": 24
+  },
+  "diagnosticsFailureControl": {
+    "interrupted": {
+      "killedAfterRequest": false,
+      "session": "4a2e2cdf-42f6-4e3c-8155-b864c2e4fafe",
+      "runId": null
+    },
+    "acceptanceCheck": false,
+    "expectedOutcome": "fails honestly; no signal was sent"
+  },
+  "codexLive": {
+    "checks": {
+      "codex exit 0": true,
+      "codex wrote notes.txt through apply_patch": true,
+      "one Codex Run captured through the hooks": true,
+      "a checkpoint was covered": true,
+      "covered evidence includes a succeeded apply_patch": true,
+      "cited pack carries the checkpoint manifest": true,
+      "Codex made the checkpoint MCP calls": true,
+      "real ~/.codex config.toml and hooks.json unchanged": true,
+      "SessionEnd finalized the Run (detached worker)": true,
+      "Codex reported no hook timeout clamp": true
+    },
+    "local": {
+      "runs": [
+        {
+          "id": "run:1ce97c08-5173-49ed-92a9-115885d35326:01a23137-e7e3-7d10-b4e2-97ebf385dcac:84564cff-d628-4a87-99eb-74f2421392c7",
+          "agent_type": "codex",
+          "session_id": "01a23137-e7e3-7d10-b4e2-97ebf385dcac",
+          "status": "completed",
+          "ended_at": 1796122114
+        }
+      ],
+      "snapshots": [
+        {
+          "id": "ckpt_81eef625-f299-4d6e-b7b5-7d4ffcc5b2e3",
+          "status": "covered",
+          "attempts": 1,
+          "context_pack_id": "cp_f0d879d9-6b41-4fd0-97a6-35e2aed35462",
+          "source_run_id": "run:1ce97c08-5173-49ed-92a9-115885d35326:01a23137-e7e3-7d10-b4e2-97ebf385dcac:84564cff-d628-4a87-99eb-74f2421392c7"
+        }
+      ],
+      "coveredEvidence": [["user_prompt", "unknown"], ["apply_patch", "succeeded"], ["apply_patch", "unknown"]],
+      "pack": {
+        "id": "cp_f0d879d9-6b41-4fd0-97a6-35e2aed35462",
+        "source": "agent",
+        "meta": "{\"affectedFiles\":[\"notes.txt\"],\"testStatus\":\"skip\",\"checkpoint\":{\"snapshotId\":\"ckpt_81eef625-f299-4d6e-b7b5-7d4ffcc5b2e3\",\"evidenceDigest\":\"0ba2fa0be1f5bf17513d7e43f664d8e3904a05bfc2129054d17be550e2bfcec2\",\"author\":{\"runId\":null,\"transportSessionId\":\"stdio-9db821af-449e-4624-8d28-1afb6c96b96e\",\"agentType\":\"codex\",\"identitySource\":\"transport_only\"}}}"
+      }
+    }
+  }
+}

@@ -670,6 +670,48 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect(fresh.evidence_json).not.toContain('w1');
     }, 30_000);
 
+    // Re-verification finding R1: an open snapshot issued before a bypass reopened the bypassed evidence.
+    it('an older open snapshot does not reopen a later bypass, in either bypass order', async () => {
+      for (const bypassNewer of [true, false]) {
+        await write(`w-${bypassNewer}`);
+        await drainOutbox(db);
+        const older = await snapshot('issue');
+        await fire('PostToolUse', { tool_name: 'Read', tool_use_id: `r-${bypassNewer}`, tool_response: 'x' });
+        await drainOutbox(db);
+        const newer = await snapshot('issue');
+        expect(newer.snapshot.snapshotId).not.toBe(older.snapshot.snapshotId);
+        const target = bypassNewer ? newer : older;
+        await snapshot('bypass', { snapshotId: target.snapshot.snapshotId, reason: 'user skipped' });
+        expect((await stopOut())?.decision).toBeUndefined();
+        expect((await stopOut())?.decision).toBeUndefined();
+      }
+    });
+
+    // Re-verification finding R2: with a full snapshot of mutations, new work fell outside it and the new
+    // attempt reused the old row's request counter.
+    it('new work beyond a full snapshot of mutations is included and gets both of its requests', async () => {
+      for (let i = 0; i <= MAX_SNAPSHOT_EVENTS; i++) {
+        await write(`m${i}`);
+        if (i % 25 === 24) await drainOutbox(db);
+      }
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('zz-after-first-request');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      const rows = db.raw.prepare('SELECT evidence_json, attempts FROM checkpoint_snapshots').all() as Array<{
+        evidence_json: string;
+        attempts: number;
+      }>;
+      expect(rows.map((r) => r.attempts)).toEqual([1, 1]);
+      expect(rows[1]?.evidence_json).toContain('zz-after-first-request');
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+    }, 60_000);
+
     // Verification finding F2 (1 December 2026): an explicit bypass before any request left attempt_id null,
     // so the next Stop requested authoring again for the same evidence.
     it('an explicit bypass before any request is honored by later Stops until new work arrives', async () => {
