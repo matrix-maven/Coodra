@@ -376,7 +376,8 @@ export interface AttemptState {
  * author's own reads, and a late-delivered mutation (older hook receipt time, already accepted before that
  * request) therefore cannot renew the budget; only genuinely new meaningful work opens a new attempt. Novelty is
  * judged on `candidates` (the full uncovered set the Stop considered), not only on the bounded snapshot, so
- * new work outside the snapshot bound is still seen. Applies per source Run.
+ * new work outside the snapshot bound is still seen. A request stays spent after its snapshot is covered, so
+ * saving a snapshot never refunds the attempt. Applies per source Run.
  */
 export function resolveAttempt(
   db: SqliteDb,
@@ -385,9 +386,7 @@ export function resolveAttempt(
 ): AttemptState {
   const rows = (
     db.raw
-      .prepare(
-        "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status != 'covered' AND attempt_id IS NOT NULL",
-      )
+      .prepare('SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND attempt_id IS NOT NULL')
       .all(snapshot.sourceRunId) as Array<Record<string, unknown>>
   ).map(rowToSnapshot);
   const previous = rows.reduce<SnapshotRecord | null>(
@@ -598,7 +597,7 @@ export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunI
   if (!requested.allowed) {
     // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
     // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
-    const members = [...before.members, issued.snapshot];
+    const members = [...before.members.filter((row) => row.status !== 'covered'), issued.snapshot];
     const abandonedIds = new Set(members.flatMap((row) => row.evidence.map((item) => item.id)));
     // PreCompact may have frozen a smaller, zero-request snapshot before authoring/compaction added evidence.
     // Retire that reminder only when its exact membership is included in this exhausted attempt. Unrelated or

@@ -2,7 +2,7 @@
 
 Implementation reference for [COOD-104](https://matrixmaven.atlassian.net/browse/COOD-104).
 
-## Current state at a glance (22 December 2026)
+## Current state at a glance (30 December 2026)
 
 Branch `codex/cood-104-session-checkpoints`, pushed to `origin` for review, not merged, released or deployed. Epic 1 is **not complete**: the items under "Waiting on other epics or on you" below remain.
 
@@ -10,7 +10,7 @@ Branch `codex/cood-104-session-checkpoints`, pushed to `origin` for review, not 
 | --- | --- |
 | Privacy-gated capture, durable acceptance, bounded evidence reads | Implemented; live on Claude Code 2.1.330 (Revisions 3, 6) |
 | Server-issued snapshots, identity-based coverage, exact-pack readback | Implemented; live save/readback for Write and Edit (Revisions 3, 6) |
-| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8). Two boundary defects found by independent verification fixed in Revision 11, two more found on recheck fixed in Revision 12 |
+| Opt-in Stop request, bounded retries, explicit bypass, resume | Implemented; live continuation, exhaustion and bypass (Revisions 3, 6, 8). Two boundary defects found by independent verification fixed in Revision 11, two more found on recheck fixed in Revision 12, one more in Revision 13 |
 | Interruption recovery | Live: kill before save and next-session recovery (Revisions 3, 8); kill after save before acknowledgement (Revision 6) |
 | Compaction | Claude `PreCompact` never blocks; manual (Revision 3), automatic (Revision 6) and injected context-limit error recovery (Revision 7) observed. Natural provider overflow not observed |
 | Delegated authoring | Live: a `general-purpose` subagent authored a covered checkpoint (Revision 8). Coodra's author field records the session Run; the child is identified by native telemetry `agent_id` and hooks |
@@ -534,3 +534,17 @@ Not repeated: the real-model Claude acceptance scripts the report could not run 
 | Suites | MCP unit 377, integration 461; typecheck passes |
 
 Not repeated: the real-model Claude acceptance scripts (see the re-verification report).
+
+## Revision 13 — saved snapshots no longer refund the request budget
+
+30 December 2026. [Verification of `f45556f`](verification-report-f45556f.md) confirmed R1 and R2 and found one related defect (R3), older than that commit.
+
+- **R3: covering a snapshot refunded its request.** The attempt total skipped covered snapshots. After two requests on one attempt, saving the older snapshot removed its request from the sum, and late-delivered work (observed before that request) drew a third one. Saving a snapshot with no other open also let late work start a fresh attempt. Covered snapshots now count toward the attempt they belong to; only a successful mutation observed after the previous request opens a new attempt.
+
+| Check | Result |
+| --- | --- |
+| Regression tests | Two new cases in `checkpoint-coverage.test.ts`: overlapping save then late delivery, and save then late delivery. Both fail on `f45556f` and pass now |
+| Verifier's probe | The late arrival now ends in `bypass` instead of a repeated `request` |
+| Suites | MCP unit 377, integration 463; typecheck passes |
+
+Known and unchanged: with two partly overlapping snapshots, bypassing one can leave the other in the session-start recovery note, including the bypassed event. Stop stays quiet. The native Claude context-recovery controls are pinned to 2.1.330, which the verifier no longer found installed (2.1.358 is), so they were not rerun.

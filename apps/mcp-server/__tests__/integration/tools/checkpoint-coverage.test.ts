@@ -613,6 +613,45 @@ describe('checkpoint snapshot -> persisted pack -> validated coverage (synthetic
       expect((await stopOut())?.decision).toBeUndefined();
     });
 
+    // Third verification pass: saving a snapshot dropped its requests from the attempt total.
+    const lateWrite = async (id: string) => {
+      await write(id);
+      await drainOutbox(db);
+      db.raw
+        .prepare(
+          "UPDATE run_events SET tool_input = json_set(tool_input, '$.evidence.source.observedAt', '2000-01-01T00:00:00.000Z') WHERE tool_use_id LIKE ?",
+        )
+        .run(`%${id}%`);
+    };
+
+    it('saving an older snapshot keeps its request in the attempt total', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+      const older = (await snapshot('status')).saveWith.checkpoint;
+      await lateWrite('late-a');
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await save('older recap', older)).checkpoint.covered).toBe(true);
+      await lateWrite('late-b');
+      expect((await stopOut())?.decision).toBeUndefined();
+      expect((await stopOut())?.decision).toBeUndefined();
+    });
+
+    it('a saved snapshot does not hand late-delivered work a fresh budget', async () => {
+      await write('w1');
+      await drainOutbox(db);
+      await stopOut();
+      expect((await stopOut())?.reason).toContain('request 2 of 2');
+      expect((await save('recap', (await snapshot('status')).saveWith.checkpoint)).checkpoint.covered).toBe(true);
+      await lateWrite('late-a');
+      expect((await stopOut())?.decision).toBeUndefined();
+      // Genuinely new work still opens a new attempt.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await write('w2');
+      await drainOutbox(db);
+      expect((await stopOut())?.reason).toContain('request 1 of 2');
+    });
+
     it('bypassed evidence stays uncovered, inspectable, and can be explicitly resumed', async () => {
       await write('w1');
       await drainOutbox(db);
