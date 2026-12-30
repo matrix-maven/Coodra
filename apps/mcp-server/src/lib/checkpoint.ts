@@ -77,6 +77,15 @@ type SqliteDb = Extract<DbHandle, { kind: 'sqlite' }>;
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 
+/**
+ * Run a checkpoint decision and its writes as one step for every connection to this database. Several processes
+ * share data.db (hook transports, the MCP server), so anything decided from a read must be written before another
+ * of them can read. `immediate` takes the write lock up front; others wait on SQLite's busy timeout.
+ */
+function atomically<T>(db: SqliteDb, work: () => T): T {
+  return db.raw.transaction(work).immediate();
+}
+
 export function digestEvidence(items: readonly SnapshotEvidenceItem[]): string {
   return sha256(items.map((item) => `${item.id}:${item.fingerprint}`).join('\n'));
 }
@@ -302,56 +311,62 @@ export function issueSnapshot(
   now: Date,
   options: { readonly automatic?: boolean } = {},
 ): IssueResult {
-  const run = loadRun(db, projectSlug, sourceRunId);
-  if (run === null) return { ok: false, error: 'run_not_found' };
-  const scan = scanUncovered(db, run);
-  const abandoned = abandonedIds(db, run.id);
-  const automatic = options.automatic === true;
-  const candidates = automatic ? scan.items.filter((item) => !abandoned.has(item.id)) : scan.items;
-  if (candidates.length === 0) return { ok: false, error: 'nothing_uncovered' };
-  const included = boundedSelection(candidates);
-  const digest = digestEvidence(included);
-  // Only an explicit issue resumes abandoned evidence; automatic candidates contain none by construction.
-  const resumedIds = included.filter((item) => abandoned.has(item.id)).map((item) => item.id);
-  const open = db.raw
-    .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' AND evidence_digest = ?")
-    .get(run.id, digest) as Record<string, unknown> | undefined;
-  if (open !== undefined) {
-    if (resumedIds.length > 0) {
-      const stored = parseOmissions(open.omissions_json as string);
-      db.raw
-        .prepare('UPDATE checkpoint_snapshots SET omissions_json = ? WHERE id = ?')
-        .run(storedOmissions(stored.omissions, [...new Set([...stored.resumedIds, ...resumedIds])]), open.id);
+  return atomically(db, () => {
+    const run = loadRun(db, projectSlug, sourceRunId);
+    if (run === null) return { ok: false, error: 'run_not_found' };
+    const scan = scanUncovered(db, run);
+    const abandoned = abandonedIds(db, run.id);
+    const automatic = options.automatic === true;
+    const candidates = automatic ? scan.items.filter((item) => !abandoned.has(item.id)) : scan.items;
+    if (candidates.length === 0) return { ok: false, error: 'nothing_uncovered' };
+    const included = boundedSelection(candidates);
+    const digest = digestEvidence(included);
+    // Only an explicit issue resumes abandoned evidence; automatic candidates contain none by construction.
+    const resumedIds = included.filter((item) => abandoned.has(item.id)).map((item) => item.id);
+    const open = db.raw
+      .prepare(
+        "SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued' AND evidence_digest = ?",
+      )
+      .get(run.id, digest) as Record<string, unknown> | undefined;
+    if (open !== undefined) {
+      if (resumedIds.length > 0) {
+        const stored = parseOmissions(open.omissions_json as string);
+        db.raw
+          .prepare('UPDATE checkpoint_snapshots SET omissions_json = ? WHERE id = ?')
+          .run(storedOmissions(stored.omissions, [...new Set([...stored.resumedIds, ...resumedIds])]), open.id);
+      }
+      return { ok: true, snapshot: rowToSnapshot(open), reused: true };
     }
-    return { ok: true, snapshot: rowToSnapshot(open), reused: true };
-  }
-  const predecessor = db.raw
-    .prepare('SELECT id FROM checkpoint_snapshots WHERE source_run_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
-    .get(run.id) as { id: string } | undefined;
-  const omissions: SnapshotOmissions = {
-    queuePending: scan.queuePending,
-    queueDead: scan.queueDead,
-    remainingUncovered: scan.items.length - included.length,
-    invalidEnvelopes: scan.invalidEnvelopes,
-  };
-  const id = `ckpt_${randomUUID()}`;
-  db.raw
-    .prepare(`INSERT INTO checkpoint_snapshots
-      (id, project_id, source_run_id, predecessor_id, evidence_json, evidence_digest, omissions_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(
-      id,
-      run.projectId,
-      run.id,
-      predecessor?.id ?? null,
-      JSON.stringify(included),
-      digest,
-      storedOmissions(omissions, resumedIds),
-      Math.floor(now.getTime() / 1000),
-    );
-  const snapshot = readSnapshot(db, id);
-  if (snapshot === null) throw new Error('checkpoint snapshot was not readable after insert');
-  return { ok: true, snapshot, reused: false };
+    const predecessor = db.raw
+      .prepare(
+        'SELECT id FROM checkpoint_snapshots WHERE source_run_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+      )
+      .get(run.id) as { id: string } | undefined;
+    const omissions: SnapshotOmissions = {
+      queuePending: scan.queuePending,
+      queueDead: scan.queueDead,
+      remainingUncovered: scan.items.length - included.length,
+      invalidEnvelopes: scan.invalidEnvelopes,
+    };
+    const id = `ckpt_${randomUUID()}`;
+    db.raw
+      .prepare(`INSERT INTO checkpoint_snapshots
+        (id, project_id, source_run_id, predecessor_id, evidence_json, evidence_digest, omissions_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        id,
+        run.projectId,
+        run.id,
+        predecessor?.id ?? null,
+        JSON.stringify(included),
+        digest,
+        storedOmissions(omissions, resumedIds),
+        Math.floor(now.getTime() / 1000),
+      );
+    const snapshot = readSnapshot(db, id);
+    if (snapshot === null) throw new Error('checkpoint snapshot was not readable after insert');
+    return { ok: true, snapshot, reused: false };
+  });
 }
 
 export type RequestResult =
@@ -414,20 +429,22 @@ export function recordContinuationRequest(
   now: Date = new Date(),
   candidates?: readonly SnapshotEvidenceItem[],
 ): RequestResult {
-  const snapshot = readSnapshot(db, snapshotId);
-  if (snapshot === null || snapshot.status !== 'issued') return { allowed: false, reason: 'exhausted' };
-  const attempt = resolveAttempt(db, snapshot, candidates);
-  const stamp = db.raw.prepare('UPDATE checkpoint_snapshots SET attempt_id = ? WHERE id = ? AND attempt_id IS NULL');
-  if (attempt.bypassed || attempt.used >= MAX_CONTINUATION_REQUESTS) {
-    stamp.run(attempt.attemptId, snapshotId);
-    return { allowed: false, reason: 'exhausted' };
-  }
-  db.raw
-    .prepare(
-      'UPDATE checkpoint_snapshots SET attempts = attempts + 1, attempt_id = ?, last_request_at = ? WHERE id = ?',
-    )
-    .run(attempt.attemptId, now.getTime(), snapshotId);
-  return { allowed: true, attempt: attempt.used + 1 };
+  return atomically(db, () => {
+    const snapshot = readSnapshot(db, snapshotId);
+    if (snapshot === null || snapshot.status !== 'issued') return { allowed: false, reason: 'exhausted' };
+    const attempt = resolveAttempt(db, snapshot, candidates);
+    const stamp = db.raw.prepare('UPDATE checkpoint_snapshots SET attempt_id = ? WHERE id = ? AND attempt_id IS NULL');
+    if (attempt.bypassed || attempt.used >= MAX_CONTINUATION_REQUESTS) {
+      stamp.run(attempt.attemptId, snapshotId);
+      return { allowed: false, reason: 'exhausted' };
+    }
+    db.raw
+      .prepare(
+        'UPDATE checkpoint_snapshots SET attempts = attempts + 1, attempt_id = ?, last_request_at = ? WHERE id = ?',
+      )
+      .run(attempt.attemptId, now.getTime(), snapshotId);
+    return { allowed: true, attempt: attempt.used + 1 };
+  });
 }
 
 /**
@@ -436,30 +453,32 @@ export function recordContinuationRequest(
  * had resumed some of this evidence no longer does.
  */
 export function bypassSnapshot(db: SqliteDb, snapshotId: string, now: Date): boolean {
-  const at = Math.floor(now.getTime() / 1000);
-  const close = db.raw.prepare(
-    "UPDATE checkpoint_snapshots SET status = 'bypassed', resolved_at = ? WHERE id = ? AND status = 'issued'",
-  );
-  const target = readSnapshot(db, snapshotId);
-  if (target === null || close.run(at, snapshotId).changes === 0) return false;
-  const bypassed = new Set(target.evidence.map((item) => item.id));
-  const others = db.raw
-    .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued'")
-    .all(target.sourceRunId) as Array<Record<string, unknown>>;
-  for (const row of others) {
-    const other = rowToSnapshot(row);
-    if (other.evidence.every((item) => bypassed.has(item.id))) {
-      close.run(at, other.id);
-      continue;
+  return atomically(db, () => {
+    const at = Math.floor(now.getTime() / 1000);
+    const close = db.raw.prepare(
+      "UPDATE checkpoint_snapshots SET status = 'bypassed', resolved_at = ? WHERE id = ? AND status = 'issued'",
+    );
+    const target = readSnapshot(db, snapshotId);
+    if (target === null || close.run(at, snapshotId).changes === 0) return false;
+    const bypassed = new Set(target.evidence.map((item) => item.id));
+    const others = db.raw
+      .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued'")
+      .all(target.sourceRunId) as Array<Record<string, unknown>>;
+    for (const row of others) {
+      const other = rowToSnapshot(row);
+      if (other.evidence.every((item) => bypassed.has(item.id))) {
+        close.run(at, other.id);
+        continue;
+      }
+      const stored = parseOmissions(row.omissions_json as string);
+      const still = stored.resumedIds.filter((id) => !bypassed.has(id));
+      if (still.length !== stored.resumedIds.length)
+        db.raw
+          .prepare('UPDATE checkpoint_snapshots SET omissions_json = ? WHERE id = ?')
+          .run(storedOmissions(stored.omissions, still), other.id);
     }
-    const stored = parseOmissions(row.omissions_json as string);
-    const still = stored.resumedIds.filter((id) => !bypassed.has(id));
-    if (still.length !== stored.resumedIds.length)
-      db.raw
-        .prepare('UPDATE checkpoint_snapshots SET omissions_json = ? WHERE id = ?')
-        .run(storedOmissions(stored.omissions, still), other.id);
-  }
-  return true;
+    return true;
+  });
 }
 
 export type AcknowledgeResult =
@@ -580,37 +599,39 @@ export async function awaitPendingEvidence(
 }
 
 export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): StopPlan {
-  const run = loadRun(db, projectSlug, sourceRunId);
-  if (run === null) return { action: 'none', why: 'run_not_found' };
-  const uncovered = scanUncovered(db, run).items;
-  if (uncovered.length === 0) return { action: 'none', why: 'nothing_uncovered' };
-  if (!isMeaningful(uncovered)) return { action: 'none', why: 'not_meaningful' };
-  // Abandoned (bypassed, including an explicit zero-request bypass) evidence never drives another request.
-  const abandoned = abandonedIds(db, run.id);
-  const candidates = uncovered.filter((item) => !abandoned.has(item.id));
-  if (!isMeaningful(candidates)) return { action: 'none', why: 'bypassed' };
-  const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
-  if (!issued.ok)
-    return { action: 'none', why: issued.error === 'run_not_found' ? 'run_not_found' : 'nothing_uncovered' };
-  const before = resolveAttempt(db, issued.snapshot, candidates);
-  const requested = recordContinuationRequest(db, issued.snapshot.id, now, candidates);
-  if (!requested.allowed) {
-    // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
-    // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
-    const members = [...before.members.filter((row) => row.status !== 'covered'), issued.snapshot];
-    const abandonedIds = new Set(members.flatMap((row) => row.evidence.map((item) => item.id)));
-    // PreCompact may have frozen a smaller, zero-request snapshot before authoring/compaction added evidence.
-    // Retire that reminder only when its exact membership is included in this exhausted attempt. Unrelated or
-    // bounded-out evidence stays open, and bypass never contributes to validated coverage.
-    const older = db.raw
-      .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued'")
-      .all(sourceRunId) as Array<Record<string, unknown>>;
-    for (const row of [...members, ...older.map(rowToSnapshot)])
-      if (row.status === 'issued' && row.evidence.every((item) => abandonedIds.has(item.id)))
-        bypassSnapshot(db, row.id, now);
-    return before.bypassed ? { action: 'none', why: 'bypassed' } : { action: 'bypass', snapshot: issued.snapshot };
-  }
-  return { action: 'request', snapshot: issued.snapshot, attempt: requested.attempt };
+  return atomically(db, () => {
+    const run = loadRun(db, projectSlug, sourceRunId);
+    if (run === null) return { action: 'none', why: 'run_not_found' };
+    const uncovered = scanUncovered(db, run).items;
+    if (uncovered.length === 0) return { action: 'none', why: 'nothing_uncovered' };
+    if (!isMeaningful(uncovered)) return { action: 'none', why: 'not_meaningful' };
+    // Abandoned (bypassed, including an explicit zero-request bypass) evidence never drives another request.
+    const abandoned = abandonedIds(db, run.id);
+    const candidates = uncovered.filter((item) => !abandoned.has(item.id));
+    if (!isMeaningful(candidates)) return { action: 'none', why: 'bypassed' };
+    const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
+    if (!issued.ok)
+      return { action: 'none', why: issued.error === 'run_not_found' ? 'run_not_found' : 'nothing_uncovered' };
+    const before = resolveAttempt(db, issued.snapshot, candidates);
+    const requested = recordContinuationRequest(db, issued.snapshot.id, now, candidates);
+    if (!requested.allowed) {
+      // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
+      // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
+      const members = [...before.members.filter((row) => row.status !== 'covered'), issued.snapshot];
+      const abandonedIds = new Set(members.flatMap((row) => row.evidence.map((item) => item.id)));
+      // PreCompact may have frozen a smaller, zero-request snapshot before authoring/compaction added evidence.
+      // Retire that reminder only when its exact membership is included in this exhausted attempt. Unrelated or
+      // bounded-out evidence stays open, and bypass never contributes to validated coverage.
+      const older = db.raw
+        .prepare("SELECT * FROM checkpoint_snapshots WHERE source_run_id = ? AND status = 'issued'")
+        .all(sourceRunId) as Array<Record<string, unknown>>;
+      for (const row of [...members, ...older.map(rowToSnapshot)])
+        if (row.status === 'issued' && row.evidence.every((item) => abandonedIds.has(item.id)))
+          bypassSnapshot(db, row.id, now);
+      return before.bypassed ? { action: 'none', why: 'bypassed' } : { action: 'bypass', snapshot: issued.snapshot };
+    }
+    return { action: 'request', snapshot: issued.snapshot, attempt: requested.attempt };
+  });
 }
 
 export function stopContinuationReason(snapshot: SnapshotRecord, attempt: number): string {
@@ -636,12 +657,14 @@ export function freezeForCompaction(
   sourceRunId: string,
   now: Date,
 ): SnapshotRecord | null {
-  const run = loadRun(db, projectSlug, sourceRunId);
-  if (run === null) return null;
-  const abandoned = abandonedIds(db, run.id);
-  if (!isMeaningful(scanUncovered(db, run).items.filter((item) => !abandoned.has(item.id)))) return null;
-  const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
-  return issued.ok ? issued.snapshot : null;
+  return atomically(db, () => {
+    const run = loadRun(db, projectSlug, sourceRunId);
+    if (run === null) return null;
+    const abandoned = abandonedIds(db, run.id);
+    if (!isMeaningful(scanUncovered(db, run).items.filter((item) => !abandoned.has(item.id)))) return null;
+    const issued = issueSnapshot(db, projectSlug, sourceRunId, now, { automatic: true });
+    return issued.ok ? issued.snapshot : null;
+  });
 }
 
 /** Text for SessionStart / post-compaction restore: open (neither covered nor bypassed) snapshots in this project. */

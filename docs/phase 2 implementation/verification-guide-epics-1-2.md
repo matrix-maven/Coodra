@@ -5,7 +5,7 @@ For an independent verifier, before the pull request is opened. It says what to 
 ## Scope
 
 - Branch `codex/cood-104-session-checkpoints`, pushed to `origin`, not merged. Everything to verify is `git log origin/main..HEAD` (from `8e412b0`; the guide itself and the Revision 11 to 13 fixes are the latest commits).
-- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–14. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md), Revision 12 those of the [re-verification](reverification-report-epics-1-2-11bbebe-2026-12-01.md), Revision 13 that of the [f45556f verification](verification-report-f45556f.md).
+- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–15. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md), Revision 12 those of the [re-verification](reverification-report-epics-1-2-11bbebe-2026-12-01.md), Revision 13 that of the [f45556f verification](verification-report-f45556f.md).
 - [Epic 2 reference](epic-2-capture-verification-telemetry-and-cost-evidence.md) (COOD-105): the status table, "Reviewer checklist", and Revisions 8 and 12–14.
 - [`evidence/`](evidence/): the JSON report of each live run cited in those revisions.
 

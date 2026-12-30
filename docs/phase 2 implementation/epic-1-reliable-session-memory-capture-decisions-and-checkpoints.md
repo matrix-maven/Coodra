@@ -553,3 +553,12 @@ Known and unchanged: with two partly overlapping snapshots, bypassing one can le
 30 December 2026. The pinned 2.1.330 executable is no longer installed, so `scripts/acceptance/claude-context-recovery` now pins 2.1.358 (the desktop-bundled binary). All three cases passed against the rebuilt server: checkpoint `request` (9 checks), checkpoint `off` (7) and the blocking-hook control (6). Hook order, API request counts, stored events and snapshot outcomes match the 2.1.330 run. Evidence: `evidence/epic-1-cood-131-context-error-recovery-2.1.358-2026-12-30.json`.
 
 The scope is unchanged: scripted responses and an injected error, not real inference or natural provider overflow. The real-model Claude scripts and the other live observations recorded for 2.1.330 were not repeated on 2.1.358.
+
+## Revision 15 — request reservation is atomic across processes (R4)
+
+30 December 2026. Verification found that the budget check and the reservation were separate statements. Processes sharing `data.db` could both read one request as spent and both reserve the second, and a retry could proceed after a bypass had committed. A stress script with four processes stopping at the same instant went over budget in 22 of 25 rounds.
+
+`issueSnapshot`, `recordContinuationRequest`, `bypassSnapshot`, `planStopCheckpoint` and `freezeForCompaction` now each run in one `BEGIN IMMEDIATE` transaction, so another connection waits (SQLite busy timeout) and then sees the committed result. No schema change. After the change the same script went over budget in 0 of 25 rounds. `checkpoint-concurrency.test.ts` covers the concurrent Stop, direct reservation and bypass cases; all three failed before the change.
+
+Checks: MCP unit 377, MCP integration 466, repository typecheck and unit tests passed.
+
