@@ -381,6 +381,8 @@ export interface AttemptState {
   /** Snapshot id that opened this automatic-request attempt. */
   readonly attemptId: string;
   readonly used: number;
+  /** Latest request time recorded for the run; work observed up to it is not new. */
+  readonly lastRequestAt: number | null;
   readonly bypassed: boolean;
   readonly members: readonly SnapshotRecord[];
 }
@@ -412,11 +414,12 @@ export function resolveAttempt(
   const hasNewMeaningfulWork =
     threshold === null || meaningfulItems(candidates).some((item) => (item.observedAtMs ?? 0) > threshold);
   if (previous === null || previous.attemptId === null || hasNewMeaningfulWork)
-    return { attemptId: snapshot.id, used: 0, bypassed: false, members: [] };
+    return { attemptId: snapshot.id, used: 0, lastRequestAt: threshold, bypassed: false, members: [] };
   const members = rows.filter((row) => row.attemptId === previous.attemptId);
   return {
     attemptId: previous.attemptId,
     used: members.reduce((sum, row) => sum + row.attempts, 0),
+    lastRequestAt: threshold,
     bypassed: members.some((row) => row.status === 'bypassed'),
     members,
   };
@@ -438,11 +441,17 @@ export function recordContinuationRequest(
       stamp.run(attempt.attemptId, snapshotId);
       return { allowed: false, reason: 'exhausted' };
     }
+    // `now` is read before the write lock, so work can arrive while a Stop waits. The request is recorded no earlier
+    // than anything it considered (nor than a previous request), so that work cannot renew the budget again.
+    const requestedAt = (candidates ?? snapshot.evidence).reduce(
+      (latest, item) => Math.max(latest, item.observedAtMs ?? 0),
+      Math.max(now.getTime(), attempt.lastRequestAt ?? 0),
+    );
     db.raw
       .prepare(
         'UPDATE checkpoint_snapshots SET attempts = attempts + 1, attempt_id = ?, last_request_at = ? WHERE id = ?',
       )
-      .run(attempt.attemptId, now.getTime(), snapshotId);
+      .run(attempt.attemptId, requestedAt, snapshotId);
     return { allowed: true, attempt: attempt.used + 1 };
   });
 }

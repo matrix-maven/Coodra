@@ -80,6 +80,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/web-v2 build
           pnpm --filter @coodra/cli build
@@ -168,6 +169,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/mcp-server build
           pnpm --filter @coodra/web-v2 build
@@ -263,6 +265,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build
 
       - name: Core install smoke (init → start → /healthz → status → stop)
@@ -325,6 +328,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/web-v2 build
           pnpm --filter @coodra/cli build
@@ -375,6 +379,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/mcp-server build
 

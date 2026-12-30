@@ -108,4 +108,35 @@ describe('checkpoint request reservation across database connections', () => {
     expect(stop(first)).toMatchObject({ action: 'none', why: 'bypassed' });
     expect(spent()).toBe(2);
   });
+
+  /** A Stop reads its clock before it gets the lock, so a mutation can arrive in between (finding R5). */
+  function addMutation(id: string, observedAtMs: number): void {
+    const row = first.raw.prepare("SELECT tool_input FROM run_events WHERE id = 'e'").get() as { tool_input: string };
+    const value = JSON.parse(row.tool_input) as { evidence: { source: { toolUseId: string; observedAt: string } } };
+    value.evidence.source.toolUseId = id;
+    value.evidence.source.observedAt = new Date(observedAtMs).toISOString();
+    first.raw
+      .prepare(
+        "INSERT INTO run_events (id,run_id,phase,tool_name,tool_use_id,tool_input,created_at) VALUES (?,'r','post','Write',?,?,2)",
+      )
+      .run(id, id, JSON.stringify(value));
+  }
+
+  it('a mutation that arrived while Stops waited opens one new attempt, not one per Stop', () => {
+    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', new Date(ms));
+    expect(at(2000)).toMatchObject({ action: 'request', attempt: 1 });
+    addMutation('late', 5000);
+    // All three read their clock at 3000-4000, before the mutation they now see.
+    expect(at(3000)).toMatchObject({ action: 'request', attempt: 1 });
+    expect(at(4000)).toMatchObject({ action: 'request', attempt: 2 });
+    expect(at(3500)).toMatchObject({ action: 'bypass' });
+  });
+
+  it('a waiting request with an older clock does not move the request time backwards', () => {
+    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', new Date(ms));
+    expect(at(9000)).toMatchObject({ action: 'request', attempt: 1 });
+    expect(at(2000)).toMatchObject({ action: 'request', attempt: 2 });
+    addMutation('before-first-request', 5000);
+    expect(at(10_000)).toMatchObject({ action: 'bypass' });
+  });
 });
