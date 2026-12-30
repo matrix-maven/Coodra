@@ -1227,7 +1227,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
           'Compaction proceeded with queued evidence still undrained; it stays uncovered for a later snapshot',
         );
       // Freeze pending state only; SessionStart/next-prompt restores it.
-      freezeForCompaction(deps.db, projectSlug, runId, ctx.now());
+      freezeForCompaction(deps.db, projectSlug, runId, () => ctx.now());
       await enqueueCheckpointSync(deps.db, runId);
     }
     // COOD-134: with checkpoint requests on, Codex compaction is never vetoed either (`continue: false` would stop
@@ -1275,7 +1275,7 @@ export function createLifecycleEventHandler(deps: LifecycleEventHandlerDeps) {
           { event: 'checkpoint_stop_evidence_still_pending', runId, ...drained },
           'Stop evaluated with queued evidence still undrained; it stays uncovered for a later snapshot',
         );
-      const plan = planStopCheckpoint(deps.db, projectSlug, runId, ctx.now());
+      const plan = planStopCheckpoint(deps.db, projectSlug, runId, () => ctx.now());
       if (plan.action !== 'none') await enqueueCheckpointSync(deps.db, runId);
       if (plan.action === 'request') {
         permissionDecision = 'deny';

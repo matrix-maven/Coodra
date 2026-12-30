@@ -429,7 +429,7 @@ export function resolveAttempt(
 export function recordContinuationRequest(
   db: SqliteDb,
   snapshotId: string,
-  now: Date = new Date(),
+  clock: () => Date = () => new Date(),
   candidates?: readonly SnapshotEvidenceItem[],
 ): RequestResult {
   return atomically(db, () => {
@@ -441,11 +441,11 @@ export function recordContinuationRequest(
       stamp.run(attempt.attemptId, snapshotId);
       return { allowed: false, reason: 'exhausted' };
     }
-    // `now` is read before the write lock, so work can arrive while a Stop waits. The request is recorded no earlier
-    // than anything it considered (nor than a previous request), so that work cannot renew the budget again.
+    // Read the clock here, under the write lock: work observed while this Stop waited but delivered afterwards must
+    // not look newer than the request. Also never earlier than anything considered or than a previous request.
     const requestedAt = (candidates ?? snapshot.evidence).reduce(
       (latest, item) => Math.max(latest, item.observedAtMs ?? 0),
-      Math.max(now.getTime(), attempt.lastRequestAt ?? 0),
+      Math.max(clock().getTime(), attempt.lastRequestAt ?? 0),
     );
     db.raw
       .prepare(
@@ -607,8 +607,15 @@ export async function awaitPendingEvidence(
   }
 }
 
-export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunId: string, now: Date): StopPlan {
+export function planStopCheckpoint(
+  db: SqliteDb,
+  projectSlug: string,
+  sourceRunId: string,
+  clock: () => Date,
+): StopPlan {
   return atomically(db, () => {
+    // A clock rather than a time, so it cannot be read before the lock is held.
+    const now = clock();
     const run = loadRun(db, projectSlug, sourceRunId);
     if (run === null) return { action: 'none', why: 'run_not_found' };
     const uncovered = scanUncovered(db, run).items;
@@ -622,7 +629,7 @@ export function planStopCheckpoint(db: SqliteDb, projectSlug: string, sourceRunI
     if (!issued.ok)
       return { action: 'none', why: issued.error === 'run_not_found' ? 'run_not_found' : 'nothing_uncovered' };
     const before = resolveAttempt(db, issued.snapshot, candidates);
-    const requested = recordContinuationRequest(db, issued.snapshot.id, now, candidates);
+    const requested = recordContinuationRequest(db, issued.snapshot.id, () => now, candidates);
     if (!requested.allowed) {
       // Close every open snapshot of this attempt so none can be asked again; evidence stays uncovered,
       // inspectable via checkpoint_snapshot status and explicitly resumable via action "issue".
@@ -664,9 +671,10 @@ export function freezeForCompaction(
   db: SqliteDb,
   projectSlug: string,
   sourceRunId: string,
-  now: Date,
+  clock: () => Date,
 ): SnapshotRecord | null {
   return atomically(db, () => {
+    const now = clock();
     const run = loadRun(db, projectSlug, sourceRunId);
     if (run === null) return null;
     const abandoned = abandonedIds(db, run.id);

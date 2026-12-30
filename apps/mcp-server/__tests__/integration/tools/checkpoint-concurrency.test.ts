@@ -74,7 +74,7 @@ describe('checkpoint request reservation across database connections', () => {
     }) as typeof first.raw.prepare;
     return { result: () => outcome };
   }
-  const stop = (db: SqliteHandle) => planStopCheckpoint(db, 'p', 'r', new Date());
+  const stop = (db: SqliteHandle) => planStopCheckpoint(db, 'p', 'r', () => new Date());
   const spent = () =>
     (first.raw.prepare('SELECT sum(attempts) AS n FROM checkpoint_snapshots').get() as { n: number }).n;
   const snapshotId = () => (first.raw.prepare('SELECT id FROM checkpoint_snapshots').get() as { id: string }).id;
@@ -123,7 +123,7 @@ describe('checkpoint request reservation across database connections', () => {
   }
 
   it('a mutation that arrived while Stops waited opens one new attempt, not one per Stop', () => {
-    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', new Date(ms));
+    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', () => new Date(ms));
     expect(at(2000)).toMatchObject({ action: 'request', attempt: 1 });
     addMutation('late', 5000);
     // All three read their clock at 3000-4000, before the mutation they now see.
@@ -133,10 +133,32 @@ describe('checkpoint request reservation across database connections', () => {
   });
 
   it('a waiting request with an older clock does not move the request time backwards', () => {
-    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', new Date(ms));
+    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', () => new Date(ms));
     expect(at(9000)).toMatchObject({ action: 'request', attempt: 1 });
     expect(at(2000)).toMatchObject({ action: 'request', attempt: 2 });
     addMutation('before-first-request', 5000);
     expect(at(10_000)).toMatchObject({ action: 'bypass' });
+  });
+
+  it('the request is timed only once the write lock is held', () => {
+    let duringClock: unknown = 'clock not read';
+    planStopCheckpoint(first, 'p', 'r', () => {
+      try {
+        other.raw.exec('BEGIN IMMEDIATE; ROLLBACK');
+        duringClock = 'lock free';
+      } catch (err) {
+        duringClock = (err as { code?: string }).code;
+      }
+      return new Date(2000);
+    });
+    expect(duringClock).toBe('SQLITE_BUSY');
+  });
+
+  it('work observed before a request but delivered after it does not renew the budget', () => {
+    const at = (ms: number) => planStopCheckpoint(first, 'p', 'r', () => new Date(ms));
+    expect(at(2000)).toMatchObject({ action: 'request', attempt: 1 });
+    expect(at(6000)).toMatchObject({ action: 'request', attempt: 2 });
+    addMutation('delivered-late', 5000);
+    expect(at(7000)).toMatchObject({ action: 'bypass' });
   });
 });

@@ -570,3 +570,11 @@ A request is now recorded at the latest of the Stop's clock, the previous reques
 
 CI had not built `@coodra/lifecycle` before bundling the CLI, so the pull request's first run failed on a clean checkout (`main` has been failing too). The CI jobs and `build-for-publish.mjs` now build it.
 
+## Revision 17 — the request is timed under the write lock (R6)
+
+30 December 2026. After Revision 16 a request was still stamped with a time read before the lock. A mutation observed during the wait but still queued in the outbox was not in the considered evidence, so on delivery it looked newer than both requests and opened a second attempt: four requests in all.
+
+`planStopCheckpoint` and `freezeForCompaction` (and `recordContinuationRequest`) now take a clock instead of a time and read it inside the transaction, so a caller cannot read it too early. The monotonic protection from Revision 16 is unchanged. Two new tests cover the lock-held clock read and late delivery. The verification report's late-delivery probe drew two extra requests in five of five rounds before the change and none after; genuine new work still opens a fresh attempt.
+
+Checks: MCP integration 470, unit 377, typecheck passed.
+
