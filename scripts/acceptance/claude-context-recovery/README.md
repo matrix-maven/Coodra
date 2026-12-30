@@ -1,6 +1,6 @@
 # Claude Code context-error recovery acceptance (COOD-131)
 
-This manually invoked fixture runs the actual pinned **Claude Code 2.1.330** host and rebuilt Coodra MCP server against a localhost scripted Anthropic-compatible API. It injects a context-limit HTTP 400 after native tool execution. It tests host recovery and checkpoint bookkeeping, **not real model inference, natural provider overflow, recap quality, delegation, or installed-plugin upgrade**. The host's cost/usage output is calculated from synthetic usage fields; it is not incurred provider billing.
+This manually invoked fixture runs the actual pinned **Claude Code 2.1.358** host and rebuilt Coodra MCP server against a localhost scripted Anthropic-compatible API. It injects a context-limit HTTP 400 after native tool execution. It tests host recovery and checkpoint bookkeeping, **not real model inference, natural provider overflow, recap quality, delegation, or installed-plugin upgrade**. The host's cost/usage output is calculated from synthetic usage fields; it is not incurred provider billing.
 
 Prerequisites: workspace dependencies, Node, Python 3, git, the exact Claude binary, and permission to bind localhost. Rebuild dependencies and server before running:
 

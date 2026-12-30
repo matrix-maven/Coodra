@@ -1,0 +1,409 @@
+{
+  "date": "2026-12-30",
+  "issue": "COOD-131",
+  "baseCommit": "9a11ef740e9d5a75f321ee374d19e1f8d4857066",
+  "sourceSha256": {
+    "apps/mcp-server/src/tools/lifecycle-event/handler.ts": "b23b2ddf6e856dc8d0e507d279dae11d30ffe694908be81718690262fa8db52f",
+    "apps/mcp-server/src/lib/checkpoint.ts": "25be340886fed5c4b14ffea7a1ff052f5bd865bd4dc68257ffe190a6b715a360",
+    "scripts/acceptance/claude-context-recovery/run.py": "7b058cd2f3013389fb48022bb8bd221c6f40b66fdd31049fd24c97ac7c36e111"
+  },
+  "scope": "Actual Claude Code 2.1.358 native execution, injected localhost API context error and scripted responses. No inference, natural provider overflow, delegation or plugin upgrade claim.",
+  "cases": [
+    {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.358",
+      "configuredModel": "claude-sonnet-5-5 (scripted; no inference)",
+      "baseCommit": "9a11ef740e9d5a75f321ee374d19e1f8d4857066",
+      "checkpoint": "request",
+      "blockingControl": false,
+      "sessionId": "0eded0cb-8a05-41d2-9f71-e9950a3318d7",
+      "elapsedSeconds": 3.81,
+      "timedOut": false,
+      "exitCode": 0,
+      "api": {
+        "mainRequests": 8,
+        "errorInjected": true,
+        "summaryRequests": 2
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:004762d3-310b-464e-a614-5c4d7e2e6ca6:0eded0cb-8a05-41d2-9f71-e9950a3318d7:8bed3f62-e30d-4202-a3a4-a52372a9cec1",
+            "session_id": "0eded0cb-8a05-41d2-9f71-e9950a3318d7",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [
+          {
+            "id": "ckpt_f9a005a9-5531-42a9-9ad1-aef71554e0ea",
+            "status": "bypassed",
+            "attempts": 0,
+            "source_run_id": "run:004762d3-310b-464e-a614-5c4d7e2e6ca6:0eded0cb-8a05-41d2-9f71-e9950a3318d7:8bed3f62-e30d-4202-a3a4-a52372a9cec1",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          },
+          {
+            "id": "ckpt_891ed629-73be-4d70-b470-e34ad7435cac",
+            "status": "bypassed",
+            "attempts": 2,
+            "source_run_id": "run:004762d3-310b-464e-a614-5c4d7e2e6ca6:0eded0cb-8a05-41d2-9f71-e9950a3318d7:8bed3f62-e30d-4202-a3a4-a52372a9cec1",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          }
+        ],
+        "packs": [],
+        "queue": [],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PostCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SessionStart",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "Stop",
+            "phase": "mcp_call",
+            "n": 3
+          },
+          {
+            "tool_name": "SubagentStop",
+            "phase": "mcp_call",
+            "n": 2
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "frozenBeforeSummaryWithoutRetrySpent": true,
+        "restoredNoteReachedNextMainRequest": true,
+        "ignoredRequestsBoundedlyBypassed": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "compact"
+        },
+        {
+          "hook_event_name": "PostCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        }
+      ]
+    },
+    {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.358",
+      "configuredModel": "claude-sonnet-5-5 (scripted; no inference)",
+      "baseCommit": "9a11ef740e9d5a75f321ee374d19e1f8d4857066",
+      "checkpoint": "off",
+      "blockingControl": false,
+      "sessionId": "349af728-585c-4212-a8bd-b5fb373c7481",
+      "elapsedSeconds": 1.43,
+      "timedOut": false,
+      "exitCode": 0,
+      "api": {
+        "mainRequests": 6,
+        "errorInjected": true,
+        "summaryRequests": 2
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:66fea132-c5cd-457d-b844-ca143fe887e7:349af728-585c-4212-a8bd-b5fb373c7481:d640e253-63fe-4e8c-a005-78dc53c9b76a",
+            "session_id": "349af728-585c-4212-a8bd-b5fb373c7481",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 2
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SessionStart",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SubagentStop",
+            "phase": "mcp_call",
+            "n": 2
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "offDidNotRequestOrFreeze": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "compact"
+        },
+        {
+          "hook_event_name": "PostCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        }
+      ]
+    },
+    {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.358",
+      "configuredModel": "claude-sonnet-5-5 (scripted; no inference)",
+      "baseCommit": "9a11ef740e9d5a75f321ee374d19e1f8d4857066",
+      "checkpoint": "request",
+      "blockingControl": true,
+      "sessionId": "5dc6e748-724e-4921-a84b-ad2f897f6426",
+      "elapsedSeconds": 2.36,
+      "timedOut": false,
+      "exitCode": 1,
+      "api": {
+        "mainRequests": 5,
+        "errorInjected": true,
+        "summaryRequests": 0
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:e31dec51-6fdd-45ad-a52a-e65288fccd25:5dc6e748-724e-4921-a84b-ad2f897f6426:2a2f9f4b-2701-40a6-8041-736606920228",
+            "session_id": "5dc6e748-724e-4921-a84b-ad2f897f6426",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [
+          {
+            "id": "ckpt_d18ad744-4b28-4d17-9a28-2f157affcff9",
+            "status": "issued",
+            "attempts": 0,
+            "source_run_id": "run:e31dec51-6fdd-45ad-a52a-e65288fccd25:5dc6e748-724e-4921-a84b-ad2f897f6426:2a2f9f4b-2701-40a6-8041-736606920228",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          }
+        ],
+        "packs": [],
+        "queue": [],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "StopFailure",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "blockingControlFailedRequest": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Natural provider overflow unverified",
+    "Synthetic usage/cost values are not incurred billing",
+    "Generated hooks projected to bare stdio; not installed-plugin upgrade",
+    "Real-model Claude acceptance scripts were not rerun on 2.1.358"
+  ]
+}

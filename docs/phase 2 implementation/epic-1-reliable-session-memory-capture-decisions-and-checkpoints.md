@@ -547,4 +547,9 @@ Not repeated: the real-model Claude acceptance scripts (see the re-verification 
 | Verifier's probe | The late arrival now ends in `bypass` instead of a repeated `request` |
 | Suites | MCP unit 377, integration 463; typecheck passes |
 
-Known and unchanged: with two partly overlapping snapshots, bypassing one can leave the other in the session-start recovery note, including the bypassed event. Stop stays quiet. The native Claude context-recovery controls are pinned to 2.1.330, which the verifier no longer found installed (2.1.358 is), so they were not rerun.
+Known and unchanged: with two partly overlapping snapshots, bypassing one can leave the other in the session-start recovery note, including the bypassed event. Stop stays quiet. The native Claude context-recovery controls are pinned to 2.1.330, which the verifier no longer found installed (2.1.358 is), so they were not rerun at the time (moved to 2.1.358 in Revision 14).
+## Revision 14 — context-recovery fixture moved to Claude Code 2.1.358
+
+30 December 2026. The pinned 2.1.330 executable is no longer installed, so `scripts/acceptance/claude-context-recovery` now pins 2.1.358 (the desktop-bundled binary). All three cases passed against the rebuilt server: checkpoint `request` (9 checks), checkpoint `off` (7) and the blocking-hook control (6). Hook order, API request counts, stored events and snapshot outcomes match the 2.1.330 run. Evidence: `evidence/epic-1-cood-131-context-error-recovery-2.1.358-2026-12-30.json`.
+
+The scope is unchanged: scripted responses and an injected error, not real inference or natural provider overflow. The real-model Claude scripts and the other live observations recorded for 2.1.330 were not repeated on 2.1.358.

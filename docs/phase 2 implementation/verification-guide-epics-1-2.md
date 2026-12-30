@@ -5,7 +5,7 @@ For an independent verifier, before the pull request is opened. It says what to 
 ## Scope
 
 - Branch `codex/cood-104-session-checkpoints`, pushed to `origin`, not merged. Everything to verify is `git log origin/main..HEAD` (from `8e412b0`; the guide itself and the Revision 11 to 13 fixes are the latest commits).
-- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–13. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md), Revision 12 those of the [re-verification](reverification-report-epics-1-2-11bbebe-2026-12-01.md), Revision 13 that of the [f45556f verification](verification-report-f45556f.md).
+- [Epic 1 reference](epic-1-reliable-session-memory-capture-decisions-and-checkpoints.md) (COOD-104): "Current state at a glance" and Revisions 1–14. Revision 11 fixes the findings of the [first verification report](verification-report-epics-1-2-2026-12-01.md), Revision 12 those of the [re-verification](reverification-report-epics-1-2-11bbebe-2026-12-01.md), Revision 13 that of the [f45556f verification](verification-report-f45556f.md).
 - [Epic 2 reference](epic-2-capture-verification-telemetry-and-cost-evidence.md) (COOD-105): the status table, "Reviewer checklist", and Revisions 8 and 12–14.
 - [`evidence/`](evidence/): the JSON report of each live run cited in those revisions.
 
@@ -73,7 +73,7 @@ Each has a README in `scripts/acceptance/<name>/` with the exact command, what i
 | `team-sync-checkpoint` | Claude Code binary, Postgres admin URL (creates one `coodra_demo_*` database) |
 | `codex-checkpoint` | Codex CLI binary and a signed-in Codex. Runs with `--dangerously-bypass-hook-trust`, approved by the user for this purpose; hooks and the MCP server are passed as `-c` overrides and the script checks `~/.codex` is unchanged |
 
-On this machine: Claude Code is the desktop-bundled binary (2.1.330), Codex is `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` (0.171.0-alpha.13.2).
+On this machine: Claude Code is the desktop-bundled binary (2.1.358 since 30 December, which `claude-context-recovery` now pins; earlier evidence was recorded on 2.1.330), Codex is `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` (0.171.0-alpha.13.2).
 
 ## Expected to stay open (not failures)
 

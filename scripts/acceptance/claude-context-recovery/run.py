@@ -14,7 +14,7 @@ import time
 import uuid
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-PIN = '2.1.330'
+PIN = '2.1.358'
 
 
 def store_state(root):
@@ -228,7 +228,7 @@ def run_case(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--claude', required=True, help='Absolute path to Claude Code 2.1.330')
+    parser.add_argument('--claude', required=True, help='Absolute path to Claude Code 2.1.358')
     parser.add_argument('--checkpoint', choices=['request', 'off'], default='request')
     parser.add_argument('--block', action='store_true', help='Test-only blocking control, never a product setting')
     args = parser.parse_args()
