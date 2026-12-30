@@ -562,3 +562,11 @@ The scope is unchanged: scripted responses and an injected error, not real infer
 
 Checks: MCP unit 377, MCP integration 466, repository typecheck and unit tests passed.
 
+## Revision 16 — a waiting Stop cannot renew the budget with work it already included (R5)
+
+30 December 2026. A Stop reads its clock before it gets the write lock. A mutation that arrived during that wait looked newer than the Stop's own request, so each queued Stop opened the attempt again: Codex reproduced three and five requests against a budget of two.
+
+A request is now recorded at the latest of the Stop's clock, the previous request time and the observation time of every item it considered, so the threshold covers the included work and never moves backwards. Two tests in `checkpoint-concurrency.test.ts` failed before the change; the verification report's four-process script stayed at two requests in five of five rounds.
+
+CI had not built `@coodra/lifecycle` before bundling the CLI, so the pull request's first run failed on a clean checkout (`main` has been failing too). The CI jobs and `build-for-publish.mjs` now build it.
+
