@@ -11,5 +11,5 @@ function insert(i,tool='Bash',observed=100000+i) {
 insert(0,'Write');
 const first=issueSnapshot(db,'probe','r',new Date(200000));
 bypassSnapshot(db,first.snapshot.id,new Date(200001));
-const next=planStopCheckpoint(db,'probe','r',new Date(200002));
+const next=planStopCheckpoint(db,'probe','r',() => new Date(200002));
 console.log(JSON.stringify({explicitBypassSnapshot:first.snapshot.id,nextStop:{action:next.action,attempt:next.attempt},rows:db.raw.prepare('SELECT id,status,attempts,attempt_id FROM checkpoint_snapshots').all()},null,2));db.close();

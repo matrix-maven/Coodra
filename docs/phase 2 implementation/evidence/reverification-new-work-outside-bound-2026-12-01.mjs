@@ -9,9 +9,9 @@ function insert(i,tool='Bash',observed=100000+i) {
  db.raw.prepare('INSERT INTO run_events (id,run_id,phase,tool_name,tool_use_id,tool_input,created_at) VALUES (?,?,?,?,?,?,?)').run('ev'+i,'r','post',tool,'tool-'+i,JSON.stringify({input:{},evidence:ev}),i);
 }
 for(let i=0;i<201;i++)insert(i,'Write');
-const first=planStopCheckpoint(db,'probe','r',new Date(200000));
+const first=planStopCheckpoint(db,'probe','r',() => new Date(200000));
 insert(201,'Write',250000);
-const fresh=planStopCheckpoint(db,'probe','r',new Date(300000));
-const retry=planStopCheckpoint(db,'probe','r',new Date(300001));
-const after=planStopCheckpoint(db,'probe','r',new Date(300002));
+const fresh=planStopCheckpoint(db,'probe','r',() => new Date(300000));
+const retry=planStopCheckpoint(db,'probe','r',() => new Date(300001));
+const after=planStopCheckpoint(db,'probe','r',() => new Date(300002));
 console.log(JSON.stringify({first:{action:first.action,attempt:first.attempt,id:first.snapshot?.id},afterNewWork:{action:fresh.action,attempt:fresh.attempt,id:fresh.snapshot?.id,containsNew:fresh.snapshot?.evidence.some(e=>e.id==='ev201')},retry:{action:retry.action,attempt:retry.attempt},next:{action:after.action,attempt:after.attempt},rows:db.raw.prepare('SELECT id,status,attempts,attempt_id FROM checkpoint_snapshots').all()},null,2));db.close();

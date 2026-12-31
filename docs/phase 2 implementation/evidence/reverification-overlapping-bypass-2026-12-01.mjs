@@ -13,5 +13,5 @@ const older=issueSnapshot(db,'probe','r',new Date(200000));
 insert(1,'Bash');
 const later=issueSnapshot(db,'probe','r',new Date(200001));
 bypassSnapshot(db,later.snapshot.id,new Date(200002));
-const next=planStopCheckpoint(db,'probe','r',new Date(200003));
+const next=planStopCheckpoint(db,'probe','r',() => new Date(200003));
 console.log(JSON.stringify({older:older.snapshot.id,bypassed:later.snapshot.id,nextStop:{action:next.action,attempt:next.attempt,snapshotId:next.snapshot?.id},rows:db.raw.prepare('SELECT id,status,attempts,attempt_id FROM checkpoint_snapshots').all()},null,2));db.close();

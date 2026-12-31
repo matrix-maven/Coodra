@@ -11,7 +11,7 @@ function insert(i,tool='Bash',observed=100000+i) {
 for(let i=0;i<200;i++)insert(i);
 insert(200,'Write');
 const plans=[];
-for(let i=0;i<6;i++) {const p=planStopCheckpoint(db,'probe','r',new Date(200000+i));plans.push({action:p.action,why:p.why,attempt:p.attempt,meaningfulInSnapshot:p.snapshot?.evidence.filter(e=>e.execution==='succeeded').length});}
+for(let i=0;i<6;i++) {const p=planStopCheckpoint(db,'probe','r',() => new Date(200000+i));plans.push({action:p.action,why:p.why,attempt:p.attempt,meaningfulInSnapshot:p.snapshot?.evidence.filter(e=>e.execution==='succeeded').length});}
 insert(201,'Write',250000);
-const next=planStopCheckpoint(db,'probe','r',new Date(300000));
+const next=planStopCheckpoint(db,'probe','r',() => new Date(300000));
 console.log(JSON.stringify({plans,afterAnotherMutation:{action:next.action,why:next.why,attempt:next.attempt},snapshots:db.raw.prepare('SELECT status,attempts FROM checkpoint_snapshots').all(),uncovered:checkpointStatus(db,'probe','r').uncoveredCount},null,2));db.close();
