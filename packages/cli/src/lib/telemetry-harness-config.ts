@@ -62,6 +62,8 @@ export function claudeManagedEnv(port: number): Record<string, string> {
     OTEL_LOG_RAW_API_BODIES: '0',
     OTEL_LOG_ASSISTANT_RESPONSES: '0',
     OTEL_LOGS_EXPORT_INTERVAL: '1000',
+    // Adds `app.version`, the Claude Code version. `service.version` is the desktop app's in Code tab sessions.
+    OTEL_METRICS_INCLUDE_VERSION: 'true',
   };
 }
 
@@ -100,6 +102,12 @@ interface Ledger {
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/** Why a file did not parse, without the parser's message: it quotes file content, which may hold credentials. */
+function parseFailure(err: unknown): string {
+  const line = (err as { line?: unknown } | null)?.line;
+  return typeof line === 'number' ? `syntax error on line ${line}` : 'syntax error';
+}
+
 function readLedger(path: string): Ledger {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
@@ -133,7 +141,7 @@ function readJsonObject(path: string): { ok: true; value: Record<string, unknown
       return { ok: false, error: 'not a JSON object' };
     return { ok: true, value: parsed as Record<string, unknown> };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: err instanceof SyntaxError ? parseFailure(err) : String(err) };
   }
 }
 
@@ -180,7 +188,7 @@ export function configureClaudeTelemetry(
     return {
       ...base,
       action: 'conflict',
-      notes: `${key} is already set to ${JSON.stringify(current)} by another configuration; Coodra did not redirect it`,
+      notes: `${key} is already set to a different value by another configuration; Coodra did not redirect it`,
     };
   }
 
@@ -252,13 +260,78 @@ export function unconfigureClaudeTelemetry(
   };
 }
 
-function findCodexBlock(text: string): { start: number; end: number; block: string } | null {
+interface CodexBlock {
+  /**
+   * The block as Coodra wrote it when nothing inside it was edited; otherwise everything between the markers.
+   * Line endings are normalised to LF; the offsets below index the file as it is on disk.
+   */
+  readonly block: string;
+  /** Character ranges Coodra owns in the file. */
+  readonly start: number;
+  readonly headEnd: number;
+  readonly endMarker: { start: number; end: number } | null;
+}
+
+const lf = (s: string) => s.replace(/\r\n?/g, '\n');
+
+const firstStatement = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line !== '' && !line.startsWith('#'));
+
+/** Why `next` must not be written, or null when it is valid TOML. */
+function invalidToml(next: string): string | null {
+  try {
+    parseToml(next);
+    return null;
+  } catch (err) {
+    return parseFailure(err);
+  }
+}
+
+/**
+ * Whether text following the generated `[otel]` lines changes `[otel]`: a key before the first table
+ * header extends it, and so does any `otel.*` table, wherever it sits. Unparseable text counts as an edit.
+ */
+function editsOtel(tail: string): boolean {
+  const first = firstStatement(tail);
+  if (first === undefined) return false;
+  if (!first.startsWith('[')) return true;
+  try {
+    return (parseToml(tail) as Record<string, unknown>).otel !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Codex appends its own tables (hook approvals, UI state) after the last table it knows about, which can
+ * put them between Coodra's markers. Ownership therefore covers the begin marker with the generated
+ * `[otel]` lines, plus the end marker, and nothing in between. Keys or tables added to `[otel]` count as
+ * an edit.
+ */
+function findCodexBlock(text: string): CodexBlock | null {
   const start = text.indexOf(CODEX_BLOCK_BEGIN);
   if (start < 0) return null;
-  const endMarker = text.indexOf(CODEX_BLOCK_END, start);
-  if (endMarker < 0) return null;
-  const end = endMarker + CODEX_BLOCK_END.length;
-  return { start, end, block: text.slice(start, end) };
+  // The whole marker line is Coodra's, so a note added after the marker goes with it.
+  const marker = new RegExp(`^[ \\t]*${CODEX_BLOCK_END}[^\\r\\n]*`, 'm').exec(text.slice(start));
+  const endMarker =
+    marker === null ? null : { start: start + marker.index, end: start + marker.index + marker[0].length };
+
+  const headLines = codexManagedBlock(0).split('\n').length - 1;
+  const head = text.slice(start).split('\n').slice(0, headLines).join('\n');
+  const headEnd = start + head.length;
+  const between = lf(text.slice(headEnd, endMarker?.start));
+  // With no table between the markers, a key just below the end marker still belongs to `[otel]`.
+  const below = endMarker !== null && firstStatement(between) === undefined ? lf(text.slice(endMarker.end)) : '';
+  const belowKey = firstStatement(below);
+  if (belowKey !== undefined && !belowKey.startsWith('['))
+    return { block: lf(text.slice(start)), start, headEnd, endMarker };
+  if (!editsOtel(between)) return { block: lf(`${head}\n${CODEX_BLOCK_END}`), start, headEnd, endMarker };
+
+  if (endMarker === null) return null;
+  return { block: lf(text.slice(start, endMarker.end)), start, headEnd: endMarker.end, endMarker: null };
 }
 
 export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number, dryRun = false): HarnessConfigOutcome {
@@ -274,8 +347,16 @@ export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number,
       return { ...base, action: 'unchanged', notes: 'Coodra telemetry block already present' };
     }
     if (ledger.codex?.blockSha256 === sha256(existing.block)) {
-      // Coodra wrote it (e.g. a different port); regenerate in place.
-      if (!dryRun) atomicWrite(path, text.slice(0, existing.start) + wanted + text.slice(existing.end));
+      // Coodra wrote it (e.g. a different port); regenerate in place, keeping anything Codex added.
+      // `headEnd` sits before the last line's `\n`, so a CRLF file keeps its `\r` inside the owned range.
+      const crlf = text.slice(existing.start, existing.headEnd).endsWith('\r');
+      const lines = wanted.slice(0, wanted.lastIndexOf('\n'));
+      const head = crlf ? `${lines.replace(/\n/g, '\r\n')}\r` : lines;
+      const next = text.slice(0, existing.start) + head + text.slice(existing.headEnd);
+      const invalid = invalidToml(next);
+      if (invalid !== null)
+        return { ...base, action: 'error', notes: `updated config would not parse (${invalid}); left unchanged` };
+      if (!dryRun) atomicWrite(path, next);
       writeLedger(paths.ledgerPath, { ...ledger, codex: { path, blockSha256: sha256(wanted) } }, dryRun);
       return { ...base, action: 'wrote', notes: 'updated the Coodra telemetry block' };
     }
@@ -292,7 +373,7 @@ export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number,
     return {
       ...base,
       action: 'error',
-      notes: `could not parse ${path} (${err instanceof Error ? err.message : String(err)}); left unchanged`,
+      notes: `could not parse ${path} (${parseFailure(err)}); left unchanged`,
     };
   }
   if (parsed.otel !== undefined)
@@ -303,11 +384,9 @@ export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number,
     };
   const sep = text.length === 0 || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
   const next = `${text}${sep}${wanted}\n`;
-  try {
-    parseToml(next);
-  } catch (err) {
-    return { ...base, action: 'error', notes: `generated config would not parse (${String(err)}); left unchanged` };
-  }
+  const invalid = invalidToml(next);
+  if (invalid !== null)
+    return { ...base, action: 'error', notes: `generated config would not parse (${invalid}); left unchanged` };
   if (!dryRun) atomicWrite(path, next);
   writeLedger(paths.ledgerPath, { ...ledger, codex: { path, blockSha256: sha256(wanted) } }, dryRun);
   return { ...base, action: 'wrote', notes: 'added a metadata-only OTLP exporter block for the local receiver' };
@@ -333,9 +412,25 @@ export function unconfigureCodexTelemetry(
     writeLedger(paths.ledgerPath, rest, dryRun);
     return { ...base, action: 'kept', notes: 'the Coodra telemetry block was edited by hand; left in place' };
   }
-  let after = text.slice(0, existing.start) + text.slice(existing.end);
-  after = after.replace(/\n{3,}$/, '\n').replace(/^\n+$/, '');
+  // Take out the end marker and the owned lines; whatever Codex put between them stays.
+  const marker = existing.endMarker;
+  const between = marker === null ? null : text.slice(existing.headEnd, marker.start);
+  let after: string;
+  if (marker === null) after = text.slice(0, existing.start) + text.slice(existing.headEnd);
+  else if (between?.trim() === '') after = text.slice(0, existing.start) + text.slice(marker.end);
+  else {
+    const kept = between?.replace(/^(\r?\n)+/, '') ?? '';
+    after = text.slice(0, existing.start) + kept + text.slice(marker.end).replace(/^\r?\n/, '');
+  }
+  after = after.replace(/(\r?\n){3,}$/, '$1').replace(/^(\r?\n)+$/, '');
   if (after.length > 0 && !after.endsWith('\n')) after += '\n';
+  const invalid = invalidToml(after);
+  if (invalid !== null)
+    return {
+      ...base,
+      action: 'error',
+      notes: `config would not parse without the Coodra block (${invalid}); left unchanged`,
+    };
   if (!dryRun) atomicWrite(path, after);
   writeLedger(paths.ledgerPath, rest, dryRun);
   return { ...base, action: 'removed', notes: 'removed the Coodra telemetry block' };

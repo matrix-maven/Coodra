@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ensureGlobalProject, migrateSqlite } from '@coodra/db';
 import { EXIT_OK } from '../exit-codes.js';
+import { codexTrustSteps, readInstalledCodexHookTrust } from '../lib/agents/codex-hook-trust.js';
 import { resolveCoodraHome, resolveCoodraLogsDir, resolveCoodraPidsDir } from '../lib/coodra-home.js';
 import { detectIDE, IDE_DISPLAY } from '../lib/detect.js';
 import { ensureGraphifyLlmEnvTemplate } from '../lib/graphify/env-template.js';
@@ -43,6 +44,8 @@ export interface InstallOptions {
   readonly graphifyProbeUv?: () => Promise<boolean>;
   readonly graphifyVerify?: (pythonPath: string) => Promise<VerifyResult>;
   readonly platform?: NodeJS.Platform;
+  /** Tests override; by default asks the installed Codex whether Coodra's hooks are trusted. */
+  readonly readCodexHookTrust?: typeof readInstalledCodexHookTrust;
   /**
    * COOD-124: `false` (`--no-telemetry`) opts out of default native telemetry and records the choice so
    * later installs and upgrades keep it off. Omitted: enable unless the user opted out before.
@@ -188,6 +191,11 @@ export async function runInstallCommand(
     );
   }
 
+  // Upgrades can leave the Codex plugin installed but its hooks untrusted, which fails silently.
+  const codexHooks = dryRun
+    ? null
+    : await (options.readCodexHookTrust ?? readInstalledCodexHookTrust)({ userHome, cwd: process.cwd(), env });
+
   const manifest = await recordMachineManifest({
     home: coodraHome,
     entries: [
@@ -227,6 +235,7 @@ export async function runInstallCommand(
           },
           graphifyRuntime,
           telemetry: { state: telemetryState, harnesses: telemetryOutcomes },
+          codexHookTrust: codexHooks?.trust ?? null,
           detectedAgents: detected,
           next: ['coodra start', 'coodra doctor', 'coodra agent add <agent>', 'coodra init'],
         },
@@ -279,6 +288,14 @@ export async function runInstallCommand(
     io.writeStdout(
       `  ${pc.gray('·')} Off — you opted out earlier, so install left it off. Enable: coodra telemetry enable\n`,
     );
+  }
+
+  if (codexHooks?.trust.state === 'listed' && codexHooks.trust.untrusted > 0) {
+    io.writeStdout(`\n${pc.bold('Codex hooks need your approval')}\n`);
+    io.writeStdout(
+      `  ${pc.yellow('!')} ${codexHooks.trust.untrusted} of ${codexHooks.trust.total} Coodra hooks are not trusted, so Codex is not recording anything.\n`,
+    );
+    io.writeStdout(`  ${codexTrustSteps(codexHooks.codexBin)}\n`);
   }
 
   io.writeStdout(`\n${hintLine('Next: run `coodra start` to launch the local Coodra services.')}\n`);

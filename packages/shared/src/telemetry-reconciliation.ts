@@ -25,6 +25,8 @@ export type NotComparableReason =
   | 'hook_key_without_native_id'
   | 'telemetry_without_tool_use_id'
   | 'telemetry_channel_not_observed'
+  /** The operation finished before the earliest telemetry kept for the session, so it cannot be checked. */
+  | 'before_first_telemetry'
   | 'harness_telemetry_unsupported'
   /** Codex code-mode wrapper calls have no native tool hook of their own. */
   | 'codex_outer_tool_without_hook'
@@ -70,6 +72,8 @@ export interface ReconcileInput {
   readonly telemetry: ReadonlyArray<TelemetryToolResult>;
   /** Count of ALL accepted telemetry events for the session, any type. 0 = channel never observed. */
   readonly telemetryEventCount: number;
+  /** Source time of the session's earliest stored telemetry event of any type; omitted or null if unknown. */
+  readonly telemetryFirstAtMs?: number | null;
   /** Whether a Run exists for the session (hook rows can only exist when it does). */
   readonly hasRun: boolean;
   /** True once the Run has completed; closes the grace window immediately. */
@@ -347,6 +351,20 @@ export function reconcileToolOperations(input: ReconcileInput): ReconcileResult 
           toolName,
           status: 'not_comparable',
           reason: 'telemetry_channel_not_observed',
+          disagreements: [],
+          toolNameDiffers: false,
+          hook: hookView,
+          telemetry: null,
+        });
+        continue;
+      }
+      // Hook rows are stamped to the second, so allow that much before calling an operation older.
+      if (input.telemetryFirstAtMs != null && hook.lastAtMs + 1000 < input.telemetryFirstAtMs) {
+        operations.push({
+          nativeToolUseId: id,
+          toolName,
+          status: 'not_comparable',
+          reason: 'before_first_telemetry',
           disagreements: [],
           toolNameDiffers: false,
           hook: hookView,

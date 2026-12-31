@@ -80,7 +80,7 @@ export default async function AgentTelemetryPage() {
         ) : (
           <>
             <Overview data={data} />
-            <Verification totals={totals} sessionCount={sessions.length} />
+            <Verification totals={totals} sessionCount={sessions.filter((s) => s.reconciliation !== null).length} />
             <SessionsTable rows={sessions} />
           </>
         )}
@@ -262,7 +262,9 @@ function SessionsTable({ rows }: { rows: ReadonlyArray<TelemetrySessionRow> }) {
                 <tr key={`${s.projectId}:${s.sessionId}:${s.harness}`}>
                   <td>
                     <div className="tbl__title">
-                      <Link href={`/telemetry/${encodeURIComponent(s.projectId)}/${encodeURIComponent(s.sessionId)}`}>
+                      <Link
+                        href={`/telemetry/${encodeURIComponent(s.projectId)}/${encodeURIComponent(s.sessionId)}?harness=${encodeURIComponent(s.harness)}`}
+                      >
                         {shortId(s.sessionId, 12)}
                       </Link>
                     </div>

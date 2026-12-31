@@ -136,6 +136,52 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
     expect((await getRunWithEverything(db, 'run'))?.events).toHaveLength(0);
   });
 
+  const withVersions = (record: Record<string, string>, resource: Record<string, string>) => {
+    const input = batch('claude_code.api_request', [attr('input_tokens', '120'), attr('cost_usd', '0.002')]);
+    const log = input.resourceLogs[0]?.scopeLogs[0]?.logRecords[0];
+    if (log) log.attributes = log.attributes.filter((a) => a.key !== 'app.version');
+    log?.attributes.push(...Object.entries(record).map(([k, v]) => attr(k, v)));
+    input.resourceLogs[0]?.resource.attributes.push(...Object.entries(resource).map(([k, v]) => attr(k, v)));
+    return input;
+  };
+
+  it('counts a re-delivered event once', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    const input = withVersions({}, { 'service.version': '20.10192.1' });
+    await receive('fixture', input);
+    await receive('fixture', input); // while still queued
+    await drainOutbox(db);
+    await receive('fixture', input); // after it was persisted
+    await drainOutbox(db);
+    expect(events()).toHaveLength(1);
+    // The desktop app's version is not the agent's.
+    expect(events()[0]).toMatchObject({ app_version: null, input_tokens: 120 });
+  });
+
+  it('records the Claude Code version from app.version, not the desktop app version', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    await receive('fixture', withVersions({ 'app.version': '2.1.358' }, { 'service.version': '20.10192.1' }));
+    await drainOutbox(db);
+    expect(events()[0]).toMatchObject({ app_version: '2.1.358' });
+  });
+
+  it('keeps only well-formed versions, from the resource, in the queue and the row', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    await receive(
+      'fixture',
+      withVersions(
+        { 'app.version': '/Users/PRIVATE_PATH', 'service.version': '9.9.9' },
+        { 'service.version': 'PRIVATE_person@example.com' },
+      ),
+    );
+    const queued = JSON.stringify(db.raw.prepare('SELECT payload FROM pending_jobs').all());
+    expect(queued).not.toMatch(/PRIVATE_|9\.9\.9/);
+    await drainOutbox(db);
+    expect(events()).toHaveLength(1);
+    expect(events()[0]).toMatchObject({ app_version: null, input_tokens: 120 });
+    expect(JSON.stringify(events())).not.toMatch(/PRIVATE_|9\.9\.9/);
+  });
+
   it('preserves native tool identity and execution failure independently of policy', async () => {
     const receive = createNativeTelemetryReceiver({ db });
     await receive(

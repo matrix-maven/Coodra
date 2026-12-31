@@ -4,6 +4,41 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` could leave Codex's config unreadable** when a note followed the end marker. The whole marker line is now removed, and Coodra writes the file only if the result is valid TOML.
+- **A key added just below the end marker moved out of `[otel]` on disable.** It now counts as your edit.
+
+## [0.6.3] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` left Codex's exporter in place when the config had CRLF line endings.**
+- **A hand-added `[otel.*]` table placed after Codex's hook approvals was not seen as an edit**, so disable removed the `[otel]` table above it.
+- **Telemetry conflict and parse-error messages could print credentials** from an existing collector URL or config line. They now name the setting or line only.
+
+## [0.6.2] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` left Codex's exporter in place once hooks had been approved.** Codex writes its approvals between Coodra's markers, which read as a hand edit. Coodra now removes only its own lines and keeps what Codex added.
+- **Claude desktop sessions recorded the desktop app's version as Claude Code's.** Coodra now enables `OTEL_METRICS_INCLUDE_VERSION` and records only `app.version`.
+
+## [0.6.1] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **Untrusted Codex hooks were reported as healthy.** `doctor` now reads Codex's trust status and stays yellow until the hooks are trusted and a hook record has arrived; `install` warns and lists the steps. Coodra never approves hooks itself.
+- **Agent telemetry reported operations from before telemetry started as "hook only".** They are now "not comparable: ran before the earliest telemetry kept for this session".
+- **Claude Code's version was not recorded with its telemetry**, so the overview listed only Codex.
+- **`coodra doctor` left a queued audit job that could never succeed** each time it ran its policy probe. A failed cleanup is now reported instead of ignored.
+- **A telemetry event re-delivered after an upgrade stays one event.** Adding the version does not change its identity.
+- **Only well-formed release numbers are stored as agent versions**, and Claude's comes from the exporter's resource.
+- **Telemetry views mixed agents or projects that reused a session id.** Queries, links and pages are scoped by project, agent and session.
+- **The dashboard counted sessions without a Run** in "sessions with a Run".
+
 ## [0.6.0] - 2026-12-31
 
 Before upgrading, back up your local store with `coodra db backup`: this release adds database migrations.

@@ -31,6 +31,7 @@ export const REASON_LABEL: Record<string, string> = {
   hook_key_without_native_id: 'hook record has no native tool-use id',
   telemetry_without_tool_use_id: 'telemetry row has no tool-use id',
   telemetry_channel_not_observed: 'no telemetry received for this session',
+  before_first_telemetry: 'ran before the earliest telemetry kept for this session',
   harness_telemetry_unsupported: 'no telemetry adapter for this harness',
   harness_id_scheme_unverified: 'telemetry call ids not verified against hook call ids; not matched',
   codex_outer_tool_without_hook: 'outer Codex wrapper has no separate tool hook',

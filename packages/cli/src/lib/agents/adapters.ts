@@ -110,7 +110,9 @@ const codexAdapter: AgentAdapter = {
   postWireNote:
     'Coodra registers its own dedicated Codex marketplace (not your personal one) and installs the Coodra plugin ' +
     "via `codex plugin add` when the codex CLI is available — that's real installation, not just a file write. " +
-    'Restart Codex, then review/trust bundled hooks with /hooks.',
+    'Codex will not run its hooks until you trust them: run `codex` in a terminal (the ChatGPT app keeps it at ' +
+    'Contents/Resources/codex-cli/bin/codex), type /hooks, trust the Coodra hooks, then reopen the app. ' +
+    'Check with `coodra doctor`.',
   detect: (userHome) => detectDir(userHome, '.codex'),
   async status(ctx: AgentPathContext): Promise<AgentStatus> {
     const probe = await probeCodexPlugin(ctx, ctx.codexCliRunner as CodexCliRunner | undefined);

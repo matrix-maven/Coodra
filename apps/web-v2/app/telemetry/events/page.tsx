@@ -25,6 +25,8 @@ function parseFilters(sp: Search): TelemetryEventFilters & { live: boolean } {
   return {
     ...(one(sp.event) ? { event: one(sp.event) as string } : {}),
     ...(one(sp.session) ? { sessionId: one(sp.session) as string } : {}),
+    ...(one(sp.project) ? { projectId: one(sp.project) as string } : {}),
+    ...(one(sp.harness) ? { harness: one(sp.harness) as string } : {}),
     ...(one(sp.q) ? { q: one(sp.q) as string } : {}),
     problemsOnly: one(sp.problems) === '1',
     range: range === 'all' || (range !== undefined && range in EVENT_RANGES) ? (range as EventRange) : 'all',
@@ -40,6 +42,8 @@ function href(f: TelemetryEventFilters & { live: boolean }, over: Record<string,
   };
   set('event', f.event);
   set('session', f.sessionId);
+  set('project', f.projectId);
+  set('harness', f.harness);
   set('q', f.q);
   if (f.problemsOnly === true) q.set('problems', '1');
   if (f.range !== undefined && f.range !== 'all') q.set('range', f.range);
@@ -183,6 +187,8 @@ function Filters({
       <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
         <input type="checkbox" name="problems" value="1" defaultChecked={filters.problemsOnly === true} /> problems only
       </label>
+      {filters.projectId ? <input type="hidden" name="project" value={filters.projectId} /> : null}
+      {filters.harness ? <input type="hidden" name="harness" value={filters.harness} /> : null}
       {filters.live ? <input type="hidden" name="live" value="1" /> : null}
       <button type="submit" className="badge" style={{ cursor: 'pointer' }}>
         Apply
@@ -260,7 +266,9 @@ function EventRow({ e }: { e: RawTelemetryEvent }) {
             {e.projectId === null ? (
               <code>{e.sessionId}</code>
             ) : (
-              <Link href={`/telemetry/${encodeURIComponent(e.projectId)}/${encodeURIComponent(e.sessionId)}`}>
+              <Link
+                href={`/telemetry/${encodeURIComponent(e.projectId)}/${encodeURIComponent(e.sessionId)}?harness=${encodeURIComponent(e.harness)}`}
+              >
                 <code>{e.sessionId}</code>
               </Link>
             )}

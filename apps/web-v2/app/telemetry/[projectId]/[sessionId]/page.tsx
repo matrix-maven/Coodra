@@ -20,14 +20,17 @@ const OPERATIONS_SHOWN = 300;
 
 export default async function TelemetrySessionPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string; sessionId: string }>;
+  searchParams: Promise<{ harness?: string | string[] }>;
 }) {
   const { projectId: rawProject, sessionId: rawSession } = await params;
   const projectId = decodeURIComponent(rawProject);
   const sessionId = decodeURIComponent(rawSession);
+  const { harness } = await searchParams;
   const dm = resolveDeploymentMode();
-  const d = await getTelemetrySession(projectId, sessionId);
+  const d = await getTelemetrySession(projectId, sessionId, undefined, Array.isArray(harness) ? harness[0] : harness);
 
   return (
     <>
@@ -491,7 +494,11 @@ function Events({ d }: { d: TelemetrySessionDetail }) {
         </h2>
         <span className="card__role">
           Newest first · {d.events.length} of {fmtInt(d.eventsTotal)} ·{' '}
-          <Link href={`/telemetry/events?session=${encodeURIComponent(d.sessionId)}`}>open in raw events</Link>
+          <Link
+            href={`/telemetry/events?${new URLSearchParams({ session: d.sessionId, project: d.projectId, harness: d.harness ?? '' })}`}
+          >
+            open in raw events
+          </Link>
         </span>
       </div>
       <div className="card" style={{ padding: 0, marginBottom: 56 }}>

@@ -260,7 +260,7 @@ export const preToolUseLoopCheck: Check = {
     // probeSessionId. Without this, every `coodra doctor` invocation
     // leaves an audit row behind, which pollutes the policy-decisions
     // feed in the web UI.
-    await sweepProbeRows({ dataDb: ctx.dataDb, probeSessionId });
+    const sweepError = await sweepProbeRows({ dataDb: ctx.dataDb, probeSessionId });
 
     if (callError !== null) return callError;
 
@@ -273,6 +273,13 @@ export const preToolUseLoopCheck: Check = {
       };
     }
     const decision = hookOutput.permissionDecision;
+    if (decision === 'deny' && sweepError !== null) {
+      return {
+        status: 'yellow',
+        detail: `lifecycle_event denied synthetic Write→.env, but the probe's rows could not be removed (${sweepError}).`,
+        remediation: 'Run `coodra doctor` again once nothing else is holding the local database.',
+      };
+    }
     if (decision === 'deny') {
       return {
         status: 'green',
@@ -308,12 +315,14 @@ export const preToolUseLoopCheck: Check = {
  * `session_id LIKE 'doctor-check-29-%'` matching exactly the probe we
  * just fired.
  *
- * Best-effort. If the delete throws (DB locked, file missing), we swallow
- * — the check's main return value is the contract we care about, and the
- * sweep is a courtesy. We open the DB read-write only at the very end of
+ * Best-effort: a failure never hides the enforcement verdict, but it is
+ * returned (error code only, no row content) so doctor can report it. We open the DB read-write only at the very end of
  * the check to minimize lock contention with the running services.
  */
-async function sweepProbeRows(args: { readonly dataDb: string; readonly probeSessionId: string }): Promise<void> {
+export async function sweepProbeRows(args: {
+  readonly dataDb: string;
+  readonly probeSessionId: string;
+}): Promise<string | null> {
   let handle: Awaited<ReturnType<typeof openLocalDb>> | null = null;
   try {
     handle = await openLocalDb(args.dataDb);
@@ -340,6 +349,13 @@ async function sweepProbeRows(args: { readonly dataDb: string; readonly probeSes
     const txn = raw.transaction(() => {
       if (runIds.length > 0) {
         const placeholders = runIds.map(() => '?').join(',');
+        // Audit writes still queued would fail forever once the probe Run is gone.
+        raw
+          .prepare(
+            `DELETE FROM pending_jobs WHERE queue IN ('run_event', 'policy_decision') AND json_valid(payload)
+              AND coalesce(json_extract(payload, '$.resolution.runId'), json_extract(payload, '$.runId')) IN (${placeholders})`,
+          )
+          .run(...runIds);
         raw.prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`).run(...runIds);
         raw.prepare(`DELETE FROM decisions WHERE run_id IN (${placeholders})`).run(...runIds);
         raw.prepare(`DELETE FROM policy_decisions WHERE run_id IN (${placeholders})`).run(...runIds);
@@ -351,8 +367,10 @@ async function sweepProbeRows(args: { readonly dataDb: string; readonly probeSes
       raw.prepare(`DELETE FROM policy_decisions WHERE session_id = ?`).run(args.probeSessionId);
     });
     txn();
-  } catch {
-    // swallow — sweep is best-effort
+    return null;
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : 'unknown error';
   } finally {
     try {
       handle?.close();

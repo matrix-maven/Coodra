@@ -8,9 +8,17 @@ import { fmtCostMicros, fmtInt } from '@/lib/telemetry-format';
  * Coodra's hook records. Rendered only on machines that have received telemetry at all, so Runs on
  * installs that never enabled it are not cluttered. Observations only; see /telemetry for caveats.
  */
-export async function RunTelemetryPanel({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+export async function RunTelemetryPanel({
+  projectId,
+  sessionId,
+  harness,
+}: {
+  projectId: string;
+  sessionId: string;
+  harness: string;
+}) {
   if (!(await hasAnyTelemetry())) return null;
-  const d = await getTelemetrySession(projectId, sessionId);
+  const d = await getTelemetrySession(projectId, sessionId, undefined, harness);
   if (d.localOnly) return null;
 
   const box: React.CSSProperties = {
@@ -40,11 +48,15 @@ export async function RunTelemetryPanel({ projectId, sessionId }: { projectId: s
       >
         <div className="stat__label">Agent telemetry</div>
         <div>
-          <Link href={`/telemetry/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`}>
+          <Link
+            href={`/telemetry/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?harness=${encodeURIComponent(harness)}`}
+          >
             Open telemetry →
           </Link>
           {' · '}
-          <Link href={`/telemetry/events?session=${encodeURIComponent(sessionId)}`}>Raw events</Link>
+          <Link href={`/telemetry/events?${new URLSearchParams({ session: sessionId, project: projectId, harness })}`}>
+            Raw events
+          </Link>
         </div>
       </div>
       <div

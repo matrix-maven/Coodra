@@ -256,6 +256,13 @@ function identifier(value: unknown): string | undefined {
     : undefined;
 }
 
+/** Release numbers only, e.g. `2.1.358` or `0.180.0-alpha.5.1`; anything else is not stored. */
+const VERSION = /^\d{1,5}(\.\d{1,5}){1,3}(-(alpha|beta|rc|canary|preview|nightly|dev)(\.\d{1,5}){0,3})?$/;
+
+function version(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= 64 && VERSION.test(value) ? value : undefined;
+}
+
 /** Allowlist before queueing: never persist the OTLP body, prompts, errors or tool arguments. */
 function safeAttributes(raw: Record<string, unknown>): Record<string, string | number | boolean> {
   const safe: Record<string, string | number | boolean> = {};
@@ -408,6 +415,11 @@ export function createNativeTelemetryReceiver(deps: {
         run = rows[0] === undefined ? null : { id: rows[0].id, projectId: project.id };
       }
       const resolvedProjectId = project?.id ?? run?.projectId ?? null;
+      // Only `app.version` is the agent's version: `service.version` is the desktop app's in Claude Code tab sessions.
+      const appVersion = version(safe['app.version']);
+      const stored = { ...safe };
+      delete stored['app.version'];
+      if (appVersion !== undefined) stored['app.version'] = appVersion;
       const observation: NativeTelemetryObservation = {
         version: 1,
         harness,
@@ -425,6 +437,8 @@ export function createNativeTelemetryReceiver(deps: {
             ? 'provider_estimate'
             : 'unavailable',
       };
+      // Identity uses the attributes as 0.6.0 read them, so enriching or rejecting a version never
+      // turns a re-delivered event into a second one. Only the digest of these is kept.
       // Excludes receipt time and raw content. Source timestamp prevents sequence-reset collisions on resume.
       // runId and projectId are excluded so the same event keeps one identity whether or not a Run or
       // project was known at receipt (slug route, neutral route, replay after attachment).
@@ -459,9 +473,9 @@ export function createNativeTelemetryReceiver(deps: {
           sourceTimeMs: sourceMillis,
           sessionId,
           costKind: observation.costKind,
-          attributesJson: JSON.stringify(safe),
+          attributesJson: JSON.stringify(stored),
           receivedAt: observation.receivedAt,
-          appVersion: str('app.version'),
+          appVersion: appVersion ?? null,
           toolUseId: str('tool_use_id'),
           toolName: str('tool_name'),
           requestId: str('request_id'),
