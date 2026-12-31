@@ -74,6 +74,27 @@ describe('COOD-124 managed harness telemetry config', () => {
       expect(inspectHarnessTelemetry(paths, port).claude_code).toBe('other_exporter');
     });
 
+    it.each([
+      'OTEL_EXPORTER_OTLP_ENDPOINT',
+      'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
+    ])('names a conflicting %s without printing its value', (key) => {
+      writeClaude({ env: { [key]: 'https://user:QA_PRIVATE_MARKER@collector.invalid/?token=QA_PRIVATE_MARKER' } });
+      const out = configureClaudeTelemetry(paths, port);
+      expect(out.action).toBe('conflict');
+      expect(out.notes).toContain(key);
+      expect(out.notes).not.toContain('QA_PRIVATE_MARKER');
+      expect(out.notes).not.toContain('collector.invalid');
+    });
+
+    it('does not echo settings content when the file cannot be parsed', () => {
+      writeClaude({});
+      writeFileSync(paths.claudeSettingsPath, '{"env": {"K": QA_PRIVATE_MARKER}}');
+      for (const out of [configureClaudeTelemetry(paths, port), unconfigureClaudeTelemetry(paths, port)]) {
+        expect(out.action).toBe('error');
+        expect(out.notes).not.toContain('QA_PRIVATE');
+      }
+    });
+
     it('defers to managed settings that configure telemetry', () => {
       writeFileSync(
         paths.claudeManagedSettingsPaths[0] as string,
@@ -206,6 +227,66 @@ describe('COOD-124 managed harness telemetry config', () => {
       const before = codex();
       expect(unconfigureCodexTelemetry(paths, port).action).toBe('kept');
       expect(codex()).toBe(before);
+    });
+
+    // B1-5: an editor or a Windows checkout may rewrite the file with CRLF line endings.
+    const toCrlf = () => writeFileSync(paths.codexConfigPath, codex().replace(/\r?\n/g, '\r\n'));
+
+    it('removes its block from a CRLF file and keeps the tables Codex added', () => {
+      withApprovals();
+      toCrlf();
+      expect(inspectHarnessTelemetry(paths, port).codex).toBe('configured');
+      expect(configureCodexTelemetry(paths, port).action).toBe('unchanged');
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('removed');
+      expect(codex()).not.toMatch(/otel|COODRA/);
+      expect(codex().replace(/\r\n/g, '')).not.toContain('\n');
+      expect(parseToml(codex())).toEqual({
+        model: 'x',
+        tui: { screen_reader_detection_done: true },
+        hooks: { state: { 'a:b': { trusted_hash: 'sha256:0' } } },
+      });
+    });
+
+    it('changes the port in a CRLF file without mixing line endings', () => {
+      withApprovals();
+      toCrlf();
+      expect(configureCodexTelemetry(paths, 3999).action).toBe('wrote');
+      expect(codex()).toContain('127.0.0.1:3999');
+      expect(codex().replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+      expect((parseToml(codex()) as Json).hooks.state['a:b'].trusted_hash).toBe('sha256:0');
+      expect(unconfigureCodexTelemetry(paths, 3999).action).toBe('removed');
+      expect(codex()).not.toContain('otel');
+    });
+
+    // B1-6: a child table is an edit wherever it sits between the markers.
+    it.each([
+      '[otel.extra]',
+      '["otel".extra]',
+      '[ \'otel\' . "my table" ]',
+      '[[otel.extra]]',
+    ])('treats %s after a hook approval as an edit', (header) => {
+      withApprovals();
+      writeCodex(codex().replace('# END COODRA', `\n${header}\nenabled = true\n# END COODRA`));
+      const before = codex();
+      expect(inspectHarnessTelemetry(paths, port).codex).toBe('edited');
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('kept');
+      expect(codex()).toBe(before);
+    });
+
+    it('treats [otel.extra] before a hook approval as an edit', () => {
+      withApprovals();
+      writeCodex(codex().replace(approvals, `\n[otel.extra]\nenabled = true\n${approvals}`));
+      const before = codex();
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('kept');
+      expect(codex()).toBe(before);
+    });
+
+    // B1-7: parser errors quote the offending lines, which may hold a credential.
+    it('does not echo file content when the config cannot be parsed', () => {
+      writeCodex('endpoint = "https://collector.invalid/?token=QA_PRIVATE_MARKER" = =');
+      const out = configureCodexTelemetry(paths, port);
+      expect(out.action).toBe('error');
+      expect(out.notes).not.toContain('QA_PRIVATE_MARKER');
     });
 
     it('leaves unparseable TOML untouched', () => {

@@ -4,6 +4,14 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` left Codex's exporter in place when the config had CRLF line endings.**
+- **A hand-added `[otel.*]` table placed after Codex's hook approvals was not seen as an edit**, so disable removed the `[otel]` table above it.
+- **Telemetry conflict and parse-error messages could print credentials** from an existing collector URL or config line. They now name the setting or line only.
+
 ## [0.6.2] - 2026-12-31 (internal build, not published to npm)
 
 ### Fixed
