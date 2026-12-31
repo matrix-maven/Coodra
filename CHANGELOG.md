@@ -10,7 +10,11 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 - **Agent telemetry reported operations from before telemetry started as "hook only".** They are now "not comparable: ran before the earliest telemetry kept for this session".
 - **Claude Code's version was not recorded with its telemetry**, so the overview listed only Codex.
-- **`coodra doctor` left a queued audit job that could never succeed** each time it ran its policy probe.
+- **`coodra doctor` left a queued audit job that could never succeed** each time it ran its policy probe. A failed cleanup is now reported instead of ignored.
+- **A telemetry event re-delivered after an upgrade stays one event.** Adding the version does not change its identity.
+- **Only well-formed release numbers are stored as agent versions**, and Claude's comes from the exporter's resource.
+- **Telemetry views mixed agents or projects that reused a session id.** Queries, links and pages are scoped by project, agent and session.
+- **The dashboard counted sessions without a Run** in "sessions with a Run".
 
 ## [0.6.0] - 2026-12-31
 

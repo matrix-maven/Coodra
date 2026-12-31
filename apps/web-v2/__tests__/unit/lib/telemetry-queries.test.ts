@@ -160,6 +160,30 @@ describe('agent telemetry queries', () => {
     expect(d.reconciliation.operations.map((o) => o.reason)).toEqual(Array(3).fill('before_first_telemetry'));
   });
 
+  it('keeps agents and projects that reuse a session id apart', async () => {
+    await row('n1', { eventName: 'claude_code.api_request', model: 'm', inputTokens: 10 });
+    const before = await getTelemetrySession('p', SESSION, handle, 'claude_code');
+    raw().prepare("INSERT INTO projects (id, slug, org_id, name) VALUES ('p2', 'proj2', 'org', 'Other')").run();
+    const earlier = Date.now() - 200_000_000;
+    await row('c1', {
+      harness: 'codex',
+      eventName: 'codex.tool_result',
+      toolUseId: 't1',
+      success: true,
+      runId: null,
+      sourceTimeMs: earlier,
+    });
+    await row('o1', { projectId: 'p2', toolUseId: 't3', success: true, runId: null, sourceTimeMs: earlier });
+    const after = await getTelemetrySession('p', SESSION, handle, 'claude_code');
+    expect(after.reconciliation.summary).toEqual(before.reconciliation.summary);
+    expect(after).toMatchObject({ harness: 'claude_code', eventsTotal: 1 });
+    expect(after.usage.inputTokens).toBe(10);
+    const codex = await getTelemetrySession('p', SESSION, handle, 'codex');
+    expect(codex).toMatchObject({ harness: 'codex', eventsTotal: 1, run: null });
+    const events = await listTelemetryEvents({ sessionId: SESSION, projectId: 'p', harness: 'claude_code' }, handle);
+    expect(events.events.map((e) => e.id)).toEqual(['n1']);
+  });
+
   it('marks hooks not comparable when a session has telemetry but only non-tool events, and lists unattached sessions', async () => {
     await row('n1', { eventName: 'claude_code.api_request', model: 'm' });
     await row('n2', {

@@ -113,7 +113,7 @@ export default async function RunDetailPage({
         </div>
 
         <RunCheckpointPanel runId={run.id} />
-        <RunTelemetryPanel projectId={run.projectId} sessionId={run.sessionId} />
+        <RunTelemetryPanel projectId={run.projectId} sessionId={run.sessionId} harness={run.agentType} />
 
         <div className="run-grid" style={runGrid}>
           <div>

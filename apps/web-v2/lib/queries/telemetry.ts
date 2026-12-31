@@ -234,9 +234,11 @@ const USAGE_SELECT = `
         THEN 1 ELSE 0 END) AS cost_rows,
   sum(CASE WHEN event_name IN ('claude_code.api_request', 'codex.response_completed') AND cost_kind = 'provider_estimate' THEN cost_usd_micros END) AS cost_micros`;
 
-function queueState(handle: SqliteHandle, projectId: string, sessionId: string | null): QueueState {
-  const where = sessionId === null ? '' : "AND json_extract(payload, '$.sessionId') = ?";
-  const params = sessionId === null ? [projectId, projectId] : [projectId, projectId, sessionId];
+function queueState(handle: SqliteHandle, projectId: string, sessionId: string, harness?: string): QueueState {
+  const where = `AND json_extract(payload, '$.sessionId') = ?${
+    harness === undefined ? '' : " AND json_extract(payload, '$.harness') = ?"
+  }`;
+  const params = [projectId, projectId, sessionId, ...(harness === undefined ? [] : [harness])];
   const rows = handle.raw
     .prepare(
       `SELECT status, count(*) AS c, min(created_at) AS oldest FROM pending_jobs
@@ -285,14 +287,17 @@ function loadHooks(handle: SqliteHandle, runId: string): HookObservation[] {
   }));
 }
 
-function loadToolResults(handle: SqliteHandle, projectId: string, sessionId: string): TelemetryToolResult[] {
+/** A native session id is only unique within a project and harness, so every read is scoped by all three. */
+const SESSION_SCOPE = 'project_id = ? AND session_id = ? AND harness = ?';
+
+function loadToolResults(handle: SqliteHandle, scope: readonly [string, string, string]): TelemetryToolResult[] {
   const rows = handle.raw
     .prepare(
       `SELECT id, tool_use_id, tool_name, success, duration_ms, source_time_ms, received_at
          FROM native_telemetry_events
-        WHERE project_id = ? AND session_id = ? AND event_name IN ('claude_code.tool_result', 'codex.tool_result')`,
+        WHERE ${SESSION_SCOPE} AND event_name IN ('claude_code.tool_result', 'codex.tool_result')`,
     )
-    .all(projectId, sessionId) as Array<Record<string, unknown>>;
+    .all(...scope) as Array<Record<string, unknown>>;
   return rows.map((r) => ({
     evidenceId: String(r.id),
     toolUseId: typeof r.tool_use_id === 'string' ? r.tool_use_id : null,
@@ -304,10 +309,10 @@ function loadToolResults(handle: SqliteHandle, projectId: string, sessionId: str
   }));
 }
 
-function firstTelemetryAt(handle: SqliteHandle, projectId: string, sessionId: string): number | null {
+function firstTelemetryAt(handle: SqliteHandle, scope: readonly [string, string, string]): number | null {
   const row = handle.raw
-    .prepare('SELECT min(source_time_ms) AS at FROM native_telemetry_events WHERE project_id = ? AND session_id = ?')
-    .get(projectId, sessionId) as { at: number | null } | undefined;
+    .prepare(`SELECT min(source_time_ms) AS at FROM native_telemetry_events WHERE ${SESSION_SCOPE}`)
+    .get(...scope) as { at: number | null } | undefined;
   return nOrNull(row?.at);
 }
 
@@ -323,12 +328,13 @@ function reconcileSession(
     nowMs: number;
   },
 ): ReconcileResult {
+  const scope = [args.projectId, args.sessionId, args.harness] as const;
   return reconcileToolOperations({
     harness: args.harness,
     hooks: args.runId === null ? [] : loadHooks(handle, args.runId),
-    telemetry: loadToolResults(handle, args.projectId, args.sessionId),
+    telemetry: loadToolResults(handle, scope),
     telemetryEventCount: args.eventCount,
-    telemetryFirstAtMs: firstTelemetryAt(handle, args.projectId, args.sessionId),
+    telemetryFirstAtMs: firstTelemetryAt(handle, scope),
     hasRun: args.runId !== null,
     runEnded: args.runEnded,
     nowMs: args.nowMs,
@@ -473,6 +479,8 @@ export async function getTelemetrySession(
   projectId: string,
   sessionId: string,
   db?: DbHandle,
+  /** Which agent's session; without it, the one with the latest event. */
+  wantedHarness?: string,
 ): Promise<TelemetrySessionDetail> {
   const handle = db ?? createWebDb();
   const fetchedAt = new Date().toISOString();
@@ -515,32 +523,39 @@ export async function getTelemetrySession(
     .prepare(
       `SELECT t.harness, count(*) AS events, min(t.source_time_ms) AS first_ms, max(t.source_time_ms) AS last_ms,
               sum(t.event_name = 'claude_code.api_error') AS api_errors
-         FROM native_telemetry_events t WHERE t.project_id = ? AND t.session_id = ? GROUP BY t.harness`,
+         FROM native_telemetry_events t
+        WHERE t.project_id = ? AND t.session_id = ? AND (? IS NULL OR t.harness = ?)
+        GROUP BY t.harness ORDER BY last_ms DESC`,
     )
-    .get(projectId, sessionId) as Record<string, unknown> | undefined;
+    .get(projectId, sessionId, wantedHarness ?? null, wantedHarness ?? null) as Record<string, unknown> | undefined;
   const slug = handle.raw.prepare('SELECT slug FROM projects WHERE id = ?').get(projectId) as
     | { slug: string }
     | undefined;
   if (head === undefined) {
-    return { ...empty(false), projectSlug: slug?.slug ?? null, queue: queueState(handle, projectId, sessionId) };
+    return {
+      ...empty(false),
+      projectSlug: slug?.slug ?? null,
+      queue: queueState(handle, projectId, sessionId, wantedHarness),
+    };
   }
   const harness = String(head.harness);
   const eventCount = n(head.events);
   const run = runFor(handle, projectId, sessionId, harness);
+  const scope = [projectId, sessionId, harness] as const;
 
   const usage = usageFrom(
     handle.raw
-      .prepare(`SELECT ${USAGE_SELECT} FROM native_telemetry_events WHERE project_id = ? AND session_id = ?`)
-      .get(projectId, sessionId) as Record<string, unknown>,
+      .prepare(`SELECT ${USAGE_SELECT} FROM native_telemetry_events WHERE ${SESSION_SCOPE}`)
+      .get(...scope) as Record<string, unknown>,
   );
   const usageByModel = (
     handle.raw
       .prepare(
         `SELECT model, ${USAGE_SELECT} FROM native_telemetry_events
-          WHERE project_id = ? AND session_id = ? AND event_name IN ('claude_code.api_request', 'codex.response_completed') AND model IS NOT NULL
+          WHERE ${SESSION_SCOPE} AND event_name IN ('claude_code.api_request', 'codex.response_completed') AND model IS NOT NULL
           GROUP BY model ORDER BY requests DESC`,
       )
-      .all(projectId, sessionId) as Array<Record<string, unknown>>
+      .all(...scope) as Array<Record<string, unknown>>
   ).map((r) => ({ model: String(r.model), ...usageFrom(r) }));
 
   const hookHealth = (
@@ -551,11 +566,11 @@ export async function getTelemetrySession(
                 sum(coalesce(hook_error_count, 0)) AS errors, sum(coalesce(hook_cancelled_count, 0)) AS cancelled,
                 avg(duration_ms) AS avg_ms, max(duration_ms) AS max_ms
            FROM native_telemetry_events
-          WHERE project_id = ? AND session_id = ? AND event_name = 'claude_code.hook_execution_complete'
+          WHERE ${SESSION_SCOPE} AND event_name = 'claude_code.hook_execution_complete'
             AND hook_event IS NOT NULL
           GROUP BY hook_event ORDER BY executions DESC`,
       )
-      .all(projectId, sessionId) as Array<Record<string, unknown>>
+      .all(...scope) as Array<Record<string, unknown>>
   ).map((r) => ({
     hookEvent: String(r.hook_event),
     executions: n(r.executions),
@@ -574,10 +589,10 @@ export async function getTelemetrySession(
         `SELECT coalesce(connection_status, 'unknown') AS status, coalesce(transport_type, 'unknown') AS transport,
                 coalesce(server_scope, 'unknown') AS scope, count(*) AS c, max(duration_ms) AS max_ms
            FROM native_telemetry_events
-          WHERE project_id = ? AND session_id = ? AND event_name = 'claude_code.mcp_server_connection'
+          WHERE ${SESSION_SCOPE} AND event_name = 'claude_code.mcp_server_connection'
           GROUP BY 1, 2, 3 ORDER BY c DESC`,
       )
-      .all(projectId, sessionId) as Array<Record<string, unknown>>
+      .all(...scope) as Array<Record<string, unknown>>
   ).map((r) => ({
     status: String(r.status),
     transportType: String(r.transport),
@@ -592,11 +607,11 @@ export async function getTelemetrySession(
         `SELECT coalesce(json_extract(attributes_json, '$.decision'), 'unknown') AS decision,
                 coalesce(json_extract(attributes_json, '$.decision_source'), 'unknown') AS source, count(*) AS c
            FROM native_telemetry_events
-          WHERE project_id = ? AND session_id = ?
+          WHERE ${SESSION_SCOPE}
             AND event_name IN ('claude_code.tool_decision', 'codex.tool_decision')
           GROUP BY 1, 2 ORDER BY c DESC`,
       )
-      .all(projectId, sessionId) as Array<Record<string, unknown>>
+      .all(...scope) as Array<Record<string, unknown>>
   ).map((r) => ({ decision: String(r.decision), source: String(r.source), count: n(r.c) }));
 
   const latency: LatencyRow[] = [];
@@ -606,9 +621,9 @@ export async function getTelemetrySession(
       .prepare(
         `SELECT count(*) AS c, avg(duration_ms) AS avg_ms, max(duration_ms) AS max_ms
            FROM native_telemetry_events
-          WHERE project_id = ? AND session_id = ? AND duration_ms IS NOT NULL AND event_name IN (${marks})`,
+          WHERE ${SESSION_SCOPE} AND duration_ms IS NOT NULL AND event_name IN (${marks})`,
       )
-      .get(projectId, sessionId, ...names) as Record<string, unknown>;
+      .get(...scope, ...names) as Record<string, unknown>;
     if (n(r.c) > 0) latency.push({ kind, count: n(r.c), avgMs: nOrNull(r.avg_ms), maxMs: nOrNull(r.max_ms) });
   }
 
@@ -616,9 +631,9 @@ export async function getTelemetrySession(
     .prepare(
       `SELECT count(*) AS c, avg(json_extract(attributes_json, '$.prompt_length')) AS avg_len
          FROM native_telemetry_events
-        WHERE project_id = ? AND session_id = ? AND event_name IN ('claude_code.user_prompt', 'codex.user_prompt')`,
+        WHERE ${SESSION_SCOPE} AND event_name IN ('claude_code.user_prompt', 'codex.user_prompt')`,
     )
-    .get(projectId, sessionId) as Record<string, unknown>;
+    .get(...scope) as Record<string, unknown>;
   const prompts: PromptStats = { count: n(promptRow.c), avgLength: nOrNull(promptRow.avg_len) };
 
   const events = (
@@ -626,10 +641,10 @@ export async function getTelemetrySession(
       .prepare(
         `SELECT id, event_name, tool_name, tool_use_id, success, model, duration_ms, input_tokens, output_tokens,
                 cost_usd_micros, cost_kind, hook_event, connection_status, run_id, source_time_ms, received_at
-           FROM native_telemetry_events WHERE project_id = ? AND session_id = ?
+           FROM native_telemetry_events WHERE ${SESSION_SCOPE}
           ORDER BY source_time_ms DESC LIMIT ?`,
       )
-      .all(projectId, sessionId, EVENTS_SHOWN) as Array<Record<string, unknown>>
+      .all(...scope, EVENTS_SHOWN) as Array<Record<string, unknown>>
   ).map((r) => ({
     id: String(r.id),
     eventName: String(r.event_name),
@@ -682,7 +697,7 @@ export async function getTelemetrySession(
       eventCount,
       nowMs,
     }),
-    queue: queueState(handle, projectId, sessionId),
+    queue: queueState(handle, projectId, sessionId, harness),
     events,
     eventsTotal: eventCount,
     firstAtMs: nOrNull(head.first_ms),
@@ -707,6 +722,8 @@ export interface TelemetryEventFilters {
   /** Exact event name, e.g. `claude_code.tool_result`. */
   readonly event?: string;
   readonly sessionId?: string;
+  readonly projectId?: string;
+  readonly harness?: string;
   /** Matches tool name, native tool-use id, request id, model, hook event or id prefix (substring). */
   readonly q?: string;
   /** Failures only: tool failed, API error, hook error/block/cancel, or MCP connection not connected. */
@@ -814,6 +831,14 @@ export async function listTelemetryEvents(
   if (filters.sessionId !== undefined && filters.sessionId !== '') {
     where.push('t.session_id = ?');
     params.push(filters.sessionId);
+  }
+  if (filters.projectId !== undefined && filters.projectId !== '') {
+    where.push('t.project_id = ?');
+    params.push(filters.projectId);
+  }
+  if (filters.harness !== undefined && filters.harness !== '') {
+    where.push('t.harness = ?');
+    params.push(filters.harness);
   }
   if (filters.q !== undefined && filters.q.trim() !== '') {
     // Escape LIKE wildcards so the box searches literally.
