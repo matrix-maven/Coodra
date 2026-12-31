@@ -2,7 +2,7 @@
 // Cross-platform smoke for the bundled web runtime. Requires a full CLI build
 // with dist/runtime/web present.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -85,6 +85,32 @@ function dumpLogs() {
   }
 }
 
+// Under Task Scheduler a daemon that dies leaves nothing in its log, so ask Windows
+// what happened and run the launcher by hand to see what it says.
+function dumpScheduler() {
+  if (process.platform !== 'win32' || process.env.COODRA_SMOKE_NATIVE_DAEMON !== '1') return;
+  const show = (label, file, args, timeout = 20_000) => {
+    const r = spawnSync(file, args, { encoding: 'utf8', timeout, env: childEnv });
+    process.stderr.write(
+      `\n----- ${label} (exit ${r.status}, ${r.error?.code ?? 'no spawn error'}) -----\n${r.stdout ?? ''}${r.stderr ?? ''}\n`,
+    );
+  };
+  for (const name of ['mcp-server', 'web']) {
+    show(`schtasks query ${name}`, 'schtasks.exe', ['/Query', '/TN', `\\Coodra\\${name}`, '/V', '/FO', 'LIST']);
+    const launcher = join(coodraHome, 'tasks', `${name}.ps1`);
+    if (!existsSync(launcher)) {
+      process.stderr.write(`\n----- ${name}: no launcher written -----\n`);
+      continue;
+    }
+    // Environment lines can hold secrets; only the command lines are printed.
+    const commands = readFileSync(launcher, 'utf8').split('\n').filter((line) => !line.startsWith('$env:'));
+    process.stderr.write(`\n----- ${name}.ps1 -----\n${commands.join('\n')}\n`);
+    show(`${name} launcher run by hand`, 'powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher]);
+    const logFile = join(coodraHome, 'logs', `${name}.log`);
+    if (existsSync(logFile)) process.stderr.write(`\n----- ${name}.log after -----\n${readFileSync(logFile, 'utf8')}\n`);
+  }
+}
+
 async function main() {
   assert(existsSync(cliBin), `built CLI entry exists at ${cliBin}`);
   assert(existsSync(webEntry), `bundled web entry exists at ${webEntry}`);
@@ -107,6 +133,7 @@ try {
   failed = true;
   process.stderr.write(`\n[web-smoke] FAILED: ${err?.message ?? err}\n`);
   dumpLogs();
+  dumpScheduler();
 } finally {
   try {
     runCli(['stop']);
