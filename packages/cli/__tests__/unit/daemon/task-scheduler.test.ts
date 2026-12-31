@@ -39,21 +39,18 @@ describe('TaskSchedulerDaemonManager', () => {
 
     await manager.install(unit());
 
+    const definitionPath = join(coodraHome, 'tasks', 'web.xml');
     expect(calls).toEqual([
-      {
-        file: 'schtasks.exe',
-        args: [
-          '/Create',
-          '/TN',
-          '\\Coodra\\web',
-          '/SC',
-          'ONLOGON',
-          '/TR',
-          `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${join(coodraHome, 'tasks', 'web.ps1')}"`,
-          '/F',
-        ],
-      },
+      { file: 'schtasks.exe', args: ['/Create', '/TN', '\\Coodra\\web', '/XML', definitionPath, '/F'] },
     ]);
+    const definition = await readFile(definitionPath, 'utf16le');
+    expect(definition.charCodeAt(0)).toBe(0xfeff);
+    expect(definition).toContain('<LogonTrigger>');
+    expect(definition).toContain('<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>');
+    expect(definition).toContain('<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>');
+    expect(definition).toContain('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>');
+    expect(definition).toContain('<RunLevel>LeastPrivilege</RunLevel>');
+    expect(definition).toContain(`-File &quot;${join(coodraHome, 'tasks', 'web.ps1')}&quot;`);
     const launcher = await readFile(join(coodraHome, 'tasks', 'web.ps1'), 'utf8');
     expect(launcher).toContain("$env:COODRA_HOME = 'C:\\Users\\alice\\.coodra'");
     expect(launcher).toContain("$env:DATABASE_URL = 'postgres://x:y@h/db%40safe'");
@@ -100,6 +97,13 @@ describe('TaskSchedulerDaemonManager', () => {
     expect(calls.map((c) => c.file)).toEqual(['powershell.exe', 'schtasks.exe']);
     expect(calls[0]?.args.at(-1)).toContain('taskkill.exe /PID $_.ProcessId /T /F');
     expect(calls[1]?.args).toEqual(['/End', '/TN', '\\Coodra\\web']);
+  });
+
+  it('reports a task that Windows refuses to create', async () => {
+    const refused = vi.fn(async () => ({ exitCode: 1, stderr: 'ERROR: Access is denied.' })) as unknown as ExecaLike;
+    const manager = new TaskSchedulerDaemonManager({ coodraHome, execa: refused });
+
+    await expect(manager.install(unit())).rejects.toThrow('could not create the task: ERROR: Access is denied.');
   });
 
   it('maps running and ready task states to daemon status', async () => {

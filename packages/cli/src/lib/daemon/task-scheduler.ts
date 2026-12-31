@@ -1,4 +1,5 @@
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Options as ExecaOptions, execa, type ResultPromise } from 'execa';
 import type { DaemonManager, DaemonStatus, DaemonUnit } from './types.js';
@@ -48,26 +49,29 @@ export class TaskSchedulerDaemonManager implements DaemonManager {
     await mkdir(this.tasksDir, { recursive: true });
     const launcherPath = this.launcherPath(unit.name);
     await writeFile(launcherPath, renderLauncher(unit), 'utf8');
-    await this.run(
-      'schtasks.exe',
-      ['/Create', '/TN', this.taskName(unit.name), '/SC', 'ONLOGON', '/TR', taskRunCommand(launcherPath), '/F'],
-      { reject: false, timeout: 5000 },
-    );
+    // The task is defined in XML because `/SC ONLOGON` cannot change Windows' defaults (no start
+    // on battery, stop on switching to battery, end after 72 hours) and registers a logon trigger
+    // for every user rather than this one.
+    const definitionPath = join(this.tasksDir, `${unit.name}.xml`);
+    await writeFile(definitionPath, `\uFEFF${renderTaskDefinition(launcherPath, currentUser())}`, 'utf16le');
+    await this.schtasks('create', ['/Create', '/TN', this.taskName(unit.name), '/XML', definitionPath, '/F']);
   }
 
   async uninstall(unitName: string): Promise<void> {
     await this.stop(unitName);
     await this.run('schtasks.exe', ['/Delete', '/TN', this.taskName(unitName), '/F'], { reject: false, timeout: 5000 });
-    try {
-      await unlink(this.launcherPath(unitName));
-    } catch {
-      /* ignore */
+    for (const path of [this.launcherPath(unitName), join(this.tasksDir, `${unitName}.xml`)]) {
+      try {
+        await unlink(path);
+      } catch {
+        /* ignore */
+      }
     }
   }
 
   async start(unitName: string): Promise<void> {
     await this.stop(unitName);
-    await this.run('schtasks.exe', ['/Run', '/TN', this.taskName(unitName)], { reject: false, timeout: 5000 });
+    await this.schtasks('run', ['/Run', '/TN', this.taskName(unitName)]);
   }
 
   async stop(unitName: string): Promise<void> {
@@ -109,6 +113,18 @@ export class TaskSchedulerDaemonManager implements DaemonManager {
     return Promise.all(names.map((name) => this.status(name)));
   }
 
+  /** Run a schtasks call whose failure means the daemon will not run, so it must be reported. */
+  private async schtasks(action: string, args: readonly string[]): Promise<void> {
+    const result = (await this.run('schtasks.exe', args, { reject: false, timeout: 15_000 })) as {
+      exitCode?: number;
+      stderr?: unknown;
+    };
+    if (result.exitCode !== 0) {
+      const reason = String(result.stderr ?? '').trim() || `exit code ${result.exitCode ?? 'unknown'}`;
+      throw new Error(`Task Scheduler could not ${action} the task: ${reason}`);
+    }
+  }
+
   private taskName(unitName: string): string {
     return `${TASK_FOLDER}\\${unitName}`;
   }
@@ -148,6 +164,45 @@ function quotePowerShellLiteral(value: string): string {
   return `'${value.replace(/\r?\n/g, ' ').replace(/'/g, "''")}'`;
 }
 
-function taskRunCommand(path: string): string {
-  return `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.replace(/"/g, '""')}"`;
+function currentUser(env: NodeJS.ProcessEnv = process.env): string {
+  const name = env.USERNAME ?? userInfo().username;
+  return env.USERDOMAIN ? `${env.USERDOMAIN}\\${name}` : name;
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderTaskDefinition(launcherPath: string, user: string): string {
+  const args = `-NoProfile -ExecutionPolicy Bypass -File "${launcherPath}"`;
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>${escapeXml(user)}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>${escapeXml(user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>${escapeXml(args)}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+`;
 }

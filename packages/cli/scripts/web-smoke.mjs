@@ -86,6 +86,18 @@ async function waitForClosed(port, path, attempts = 20) {
   return false;
 }
 
+// Ask Windows for the registered definition: the defaults it would otherwise apply stop a
+// daemon on battery power and after 72 hours.
+function assertTaskSettings() {
+  if (process.platform !== 'win32' || process.env.COODRA_SMOKE_NATIVE_DAEMON !== '1') return;
+  for (const name of ['mcp-server', 'web']) {
+    const xml = execFileSync('schtasks.exe', ['/Query', '/TN', `\\Coodra\\${name}`, '/XML'], { encoding: 'utf8' });
+    for (const setting of ['DisallowStartIfOnBatteries>false', 'StopIfGoingOnBatteries>false', 'ExecutionTimeLimit>PT0S']) {
+      assert(xml.includes(`<${setting}<`), `${name} task registered with <${setting}>`);
+    }
+  }
+}
+
 function dumpLogs() {
   for (const name of ['mcp-server', 'web']) {
     const p = join(coodraHome, 'logs', `${name}.log`);
@@ -131,6 +143,7 @@ async function main() {
   assert(await waitFor(MCP_PORT, '/healthz'), `mcp-server /healthz 200 on :${MCP_PORT}`);
   assert(await waitFor(WEB_PORT, '/api/healthz'), `web /api/healthz 200 on :${WEB_PORT}`);
   runCli(['status'], { allowNonZero: true });
+  assertTaskSettings();
 
   // Ending a scheduled task must take the daemon with it, not only the launcher.
   runCli(['stop']);
