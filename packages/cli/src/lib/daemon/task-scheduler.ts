@@ -5,6 +5,12 @@ import type { DaemonManager, DaemonStatus, DaemonUnit } from './types.js';
 
 const TASK_FOLDER = '\\Coodra';
 
+const KILL_LAUNCHER_TREE = [
+  `Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'"`,
+  'Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($env:COODRA_LAUNCHER) }',
+  'ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F }',
+].join(' | ');
+
 type ExecaLike = (file: string, args: readonly string[], options?: ExecaOptions) => ResultPromise<ExecaOptions>;
 
 export interface TaskSchedulerManagerOptions {
@@ -60,11 +66,19 @@ export class TaskSchedulerDaemonManager implements DaemonManager {
   }
 
   async start(unitName: string): Promise<void> {
-    await this.run('schtasks.exe', ['/End', '/TN', this.taskName(unitName)], { reject: false, timeout: 5000 });
+    await this.stop(unitName);
     await this.run('schtasks.exe', ['/Run', '/TN', this.taskName(unitName)], { reject: false, timeout: 5000 });
   }
 
   async stop(unitName: string): Promise<void> {
+    // `/End` kills only the launcher's PowerShell and leaves the daemon running, so the
+    // whole tree goes first, while the daemon can still be found through its parent. The
+    // launcher path is per Coodra home, and travels by env so this query cannot match itself.
+    await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', KILL_LAUNCHER_TREE], {
+      reject: false,
+      timeout: 20_000,
+      env: { COODRA_LAUNCHER: this.launcherPath(unitName) },
+    });
     await this.run('schtasks.exe', ['/End', '/TN', this.taskName(unitName)], { reject: false, timeout: 5000 });
   }
 

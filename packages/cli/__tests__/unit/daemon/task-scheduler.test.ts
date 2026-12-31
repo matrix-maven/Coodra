@@ -92,6 +92,16 @@ describe('TaskSchedulerDaemonManager', () => {
     expect(launcher).toContain("$ErrorActionPreference = 'Continue'");
   });
 
+  it('kills the launcher process tree before ending the task', async () => {
+    const manager = new TaskSchedulerDaemonManager({ coodraHome, execa: fakeRun() });
+
+    await manager.stop('web');
+
+    expect(calls.map((c) => c.file)).toEqual(['powershell.exe', 'schtasks.exe']);
+    expect(calls[0]?.args.at(-1)).toContain('taskkill.exe /PID $_.ProcessId /T /F');
+    expect(calls[1]?.args).toEqual(['/End', '/TN', '\\Coodra\\web']);
+  });
+
   it('maps running and ready task states to daemon status', async () => {
     const running = new TaskSchedulerDaemonManager({ coodraHome, execa: fakeRun('Status: Running\r\n') });
     await expect(running.status('web')).resolves.toEqual({ name: 'web', state: 'running' });
