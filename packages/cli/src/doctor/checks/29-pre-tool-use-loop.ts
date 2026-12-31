@@ -53,13 +53,20 @@ interface HookOutput {
   readonly permissionDecisionReason?: string;
 }
 
-function extractHookOutput(response: unknown): HookOutput | null {
+/** The tool returns the hook envelope (`{ ok, hookSpecificOutput }`); the decision is inside `hookSpecificOutput`. */
+function unwrapHookOutput(hookOutput: unknown): HookOutput | null {
+  if (hookOutput === null || typeof hookOutput !== 'object') return null;
+  const specific = (hookOutput as { hookSpecificOutput?: unknown }).hookSpecificOutput;
+  return (specific !== null && typeof specific === 'object' ? specific : hookOutput) as HookOutput;
+}
+
+export function extractHookOutput(response: unknown): HookOutput | null {
   if (response === null || typeof response !== 'object') return null;
   const result = (response as { result?: unknown }).result;
   if (result === null || typeof result !== 'object') return null;
   const structured = (result as { structuredContent?: unknown }).structuredContent;
   if (structured !== null && typeof structured === 'object' && 'hookOutput' in structured) {
-    return (structured as { hookOutput: unknown }).hookOutput as HookOutput;
+    return unwrapHookOutput((structured as { hookOutput: unknown }).hookOutput);
   }
   const content = (result as { content?: unknown }).content;
   if (Array.isArray(content)) {
@@ -70,7 +77,7 @@ function extractHookOutput(response: unknown): HookOutput | null {
     if (firstText !== undefined) {
       try {
         const parsed = JSON.parse(firstText.text) as { hookOutput?: unknown };
-        if (parsed.hookOutput !== undefined) return parsed.hookOutput as HookOutput;
+        if (parsed.hookOutput !== undefined) return unwrapHookOutput(parsed.hookOutput);
       } catch {
         return null;
       }

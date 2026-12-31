@@ -14,6 +14,8 @@ Before upgrading, back up your local store with `coodra db backup`: this release
 - **Windows: `coodra stop` reported success but left the daemons running.** Ending a scheduled task killed only its PowerShell launcher.
 - **Windows: daemons did not start on battery power, stopped when a laptop switched to battery, and ended after 72 hours.** Tasks are now registered without those limits, for your own logon only, and a task Windows refuses to create or run is reported as an error.
 - **`coodra team migrate` failed on the current database schema** while planning, while copying Context Packs, and while renaming local project ids. It still does not copy policy rules or Work Packs to the cloud.
+- **`coodra doctor` warned that the `.env` write block gave no answer** when the write was in fact denied.
+- **Coodra could not find Codex inside the current ChatGPT app**, so it wrote the Codex plugin files without installing the plugin.
 - **The web app no longer downloads fonts from Google when it is built.** The fonts ship with it under the SIL Open Font License.
 
 ### Changed
