@@ -374,6 +374,9 @@ export function createNativeTelemetryReceiver(deps: {
             : `claude_code.${String(candidate)}`;
         name = EVENTS.has(claudeName) ? claudeName : null;
         safe = safeAttributes(raw);
+        // Claude Code sends its version as the `service.version` resource attribute; `app.version` is off by default.
+        const version = identifier(raw['service.version']);
+        if (safe['app.version'] === undefined && version !== undefined) safe['app.version'] = version;
       }
       const sessionId = identifier(safe['session.id']);
       const nano = sourceNano(record, raw);

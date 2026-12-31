@@ -304,6 +304,13 @@ function loadToolResults(handle: SqliteHandle, projectId: string, sessionId: str
   }));
 }
 
+function firstTelemetryAt(handle: SqliteHandle, projectId: string, sessionId: string): number | null {
+  const row = handle.raw
+    .prepare('SELECT min(source_time_ms) AS at FROM native_telemetry_events WHERE project_id = ? AND session_id = ?')
+    .get(projectId, sessionId) as { at: number | null } | undefined;
+  return nOrNull(row?.at);
+}
+
 function reconcileSession(
   handle: SqliteHandle,
   args: {
@@ -321,6 +328,7 @@ function reconcileSession(
     hooks: args.runId === null ? [] : loadHooks(handle, args.runId),
     telemetry: loadToolResults(handle, args.projectId, args.sessionId),
     telemetryEventCount: args.eventCount,
+    telemetryFirstAtMs: firstTelemetryAt(handle, args.projectId, args.sessionId),
     hasRun: args.runId !== null,
     runEnded: args.runEnded,
     nowMs: args.nowMs,

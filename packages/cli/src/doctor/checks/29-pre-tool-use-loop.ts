@@ -340,6 +340,13 @@ async function sweepProbeRows(args: { readonly dataDb: string; readonly probeSes
     const txn = raw.transaction(() => {
       if (runIds.length > 0) {
         const placeholders = runIds.map(() => '?').join(',');
+        // Audit writes still queued would fail forever once the probe Run is gone.
+        raw
+          .prepare(
+            `DELETE FROM pending_jobs WHERE queue IN ('run_event', 'policy_decision') AND json_valid(payload)
+              AND coalesce(json_extract(payload, '$.resolution.runId'), json_extract(payload, '$.runId')) IN (${placeholders})`,
+          )
+          .run(...runIds);
         raw.prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`).run(...runIds);
         raw.prepare(`DELETE FROM decisions WHERE run_id IN (${placeholders})`).run(...runIds);
         raw.prepare(`DELETE FROM policy_decisions WHERE run_id IN (${placeholders})`).run(...runIds);

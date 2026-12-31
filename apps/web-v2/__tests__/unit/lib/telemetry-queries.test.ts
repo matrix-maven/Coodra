@@ -57,7 +57,8 @@ describe('agent telemetry queries', () => {
       source: 'otlp_logs',
       eventName: 'claude_code.tool_result',
       sourceTimeUnixNano: '1',
-      sourceTimeMs: Date.now() - 3_000_000,
+      // A real session reports telemetry (the prompt) before its first tool runs.
+      sourceTimeMs: Date.now() - 172_800_000,
       sessionId: SESSION,
       costKind: 'unavailable',
       attributesJson: '{}',
@@ -150,6 +151,13 @@ describe('agent telemetry queries', () => {
       { kind: 'tool_call', count: 2, avgMs: 200, maxMs: 300 },
       { kind: 'time_to_first_token', count: 1, maxMs: 800 },
     ]);
+  });
+
+  it('does not report operations older than the stored telemetry as missing from it', async () => {
+    await row('n1', { eventName: 'claude_code.api_request', model: 'm', sourceTimeMs: Date.now() });
+    const d = await getTelemetrySession('p', SESSION, handle);
+    expect(d.reconciliation.summary).toMatchObject({ hookOnly: 0, notComparable: 3 });
+    expect(d.reconciliation.operations.map((o) => o.reason)).toEqual(Array(3).fill('before_first_telemetry'));
   });
 
   it('marks hooks not comparable when a session has telemetry but only non-tool events, and lists unattached sessions', async () => {

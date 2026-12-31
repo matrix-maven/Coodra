@@ -4,6 +4,14 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **Agent telemetry reported operations from before telemetry started as "hook only".** They are now "not comparable: ran before the earliest telemetry kept for this session".
+- **Claude Code's version was not recorded with its telemetry**, so the overview listed only Codex.
+- **`coodra doctor` left a queued audit job that could never succeed** each time it ran its policy probe.
+
 ## [0.6.0] - 2026-12-31
 
 Before upgrading, back up your local store with `coodra db backup`: this release adds database migrations.

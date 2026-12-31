@@ -293,3 +293,28 @@ describe('reconcileToolOperations', () => {
     expect(r.operations.every((o) => o.status === 'not_comparable')).toBe(true);
   });
 });
+
+describe('operations older than the telemetry kept for a session', () => {
+  const hook = (id: string, atMs: number) => ({
+    rowId: `row-${id}`,
+    phase: 'pre' as const,
+    toolName: 'Bash',
+    toolUseId: `lifecycle_event:claude_code:s:PreToolUse:Bash:${id}`,
+    outcome: 'allow',
+    atMs,
+  });
+  it('are not reported as missing from telemetry', () => {
+    const result = reconcileToolOperations({
+      harness: 'claude_code',
+      hooks: [hook('old', 1_000), hook('new', 60_000)],
+      telemetry: [],
+      telemetryEventCount: 3,
+      telemetryFirstAtMs: 50_000,
+      hasRun: true,
+      runEnded: true,
+      nowMs: 1_000_000,
+    });
+    expect(result.summary).toMatchObject({ notComparable: 1, hookOnly: 1 });
+    expect(result.operations.find((o) => o.nativeToolUseId === 'old')?.reason).toBe('before_first_telemetry');
+  });
+});

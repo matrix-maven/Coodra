@@ -136,6 +136,17 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
     expect((await getRunWithEverything(db, 'run'))?.events).toHaveLength(0);
   });
 
+  it('records the Claude Code version from the service.version resource attribute', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    const input = batch();
+    input.resourceLogs[0]?.resource.attributes.push(attr('service.version', '2.1.358'));
+    const records = input.resourceLogs[0]?.scopeLogs[0]?.logRecords[0];
+    if (records) records.attributes = records.attributes.filter((a) => a.key !== 'app.version');
+    await receive('fixture', input);
+    await drainOutbox(db);
+    expect(events()[0]).toMatchObject({ app_version: '2.1.358' });
+  });
+
   it('preserves native tool identity and execution failure independently of policy', async () => {
     const receive = createNativeTelemetryReceiver({ db });
     await receive(
