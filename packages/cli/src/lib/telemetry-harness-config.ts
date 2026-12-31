@@ -62,6 +62,8 @@ export function claudeManagedEnv(port: number): Record<string, string> {
     OTEL_LOG_RAW_API_BODIES: '0',
     OTEL_LOG_ASSISTANT_RESPONSES: '0',
     OTEL_LOGS_EXPORT_INTERVAL: '1000',
+    // Adds `app.version`, the Claude Code version. `service.version` is the desktop app's in Code tab sessions.
+    OTEL_METRICS_INCLUDE_VERSION: 'true',
   };
 }
 
@@ -252,13 +254,39 @@ export function unconfigureClaudeTelemetry(
   };
 }
 
-function findCodexBlock(text: string): { start: number; end: number; block: string } | null {
+interface CodexBlock {
+  /** The block as Coodra wrote it when nothing inside it was edited; otherwise everything between the markers. */
+  readonly block: string;
+  /** Character ranges Coodra owns in the file. */
+  readonly start: number;
+  readonly headEnd: number;
+  readonly endMarker: { start: number; end: number } | null;
+}
+
+/**
+ * Codex appends its own tables (hook approvals, UI state) after the last table it knows about, which can
+ * put them between Coodra's markers. Ownership therefore covers the begin marker with the generated
+ * `[otel]` lines, plus the end marker, and nothing in between. Keys added to `[otel]` count as an edit.
+ */
+function findCodexBlock(text: string): CodexBlock | null {
   const start = text.indexOf(CODEX_BLOCK_BEGIN);
   if (start < 0) return null;
-  const endMarker = text.indexOf(CODEX_BLOCK_END, start);
-  if (endMarker < 0) return null;
-  const end = endMarker + CODEX_BLOCK_END.length;
-  return { start, end, block: text.slice(start, end) };
+  const markerAt = text.indexOf(CODEX_BLOCK_END, start);
+  const endMarker = markerAt < 0 ? null : { start: markerAt, end: markerAt + CODEX_BLOCK_END.length };
+
+  const headLines = codexManagedBlock(0).split('\n').length - 1;
+  const head = text.slice(start).split('\n').slice(0, headLines).join('\n');
+  const headEnd = start + head.length;
+  const next = text
+    .slice(headEnd, endMarker?.start)
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line !== '' && !line.startsWith('#'));
+  const intact = next === undefined || (next.startsWith('[') && !/^\[+\s*otel[\s.\]]/.test(next));
+  if (intact) return { block: `${head}\n${CODEX_BLOCK_END}`, start, headEnd, endMarker };
+
+  if (endMarker === null) return null;
+  return { block: text.slice(start, endMarker.end), start, headEnd: endMarker.end, endMarker: null };
 }
 
 export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number, dryRun = false): HarnessConfigOutcome {
@@ -274,8 +302,9 @@ export function configureCodexTelemetry(paths: HarnessConfigPaths, port: number,
       return { ...base, action: 'unchanged', notes: 'Coodra telemetry block already present' };
     }
     if (ledger.codex?.blockSha256 === sha256(existing.block)) {
-      // Coodra wrote it (e.g. a different port); regenerate in place.
-      if (!dryRun) atomicWrite(path, text.slice(0, existing.start) + wanted + text.slice(existing.end));
+      // Coodra wrote it (e.g. a different port); regenerate in place, keeping anything Codex added.
+      const head = wanted.slice(0, wanted.lastIndexOf('\n'));
+      if (!dryRun) atomicWrite(path, text.slice(0, existing.start) + head + text.slice(existing.headEnd));
       writeLedger(paths.ledgerPath, { ...ledger, codex: { path, blockSha256: sha256(wanted) } }, dryRun);
       return { ...base, action: 'wrote', notes: 'updated the Coodra telemetry block' };
     }
@@ -333,7 +362,16 @@ export function unconfigureCodexTelemetry(
     writeLedger(paths.ledgerPath, rest, dryRun);
     return { ...base, action: 'kept', notes: 'the Coodra telemetry block was edited by hand; left in place' };
   }
-  let after = text.slice(0, existing.start) + text.slice(existing.end);
+  // Take out the end marker and the owned lines; whatever Codex put between them stays.
+  const marker = existing.endMarker;
+  const between = marker === null ? null : text.slice(existing.headEnd, marker.start);
+  let after: string;
+  if (marker === null) after = text.slice(0, existing.start) + text.slice(existing.headEnd);
+  else if (between?.trim() === '') after = text.slice(0, existing.start) + text.slice(marker.end);
+  else {
+    const kept = between?.replace(/^\n+/, '') ?? '';
+    after = text.slice(0, existing.start) + kept + text.slice(marker.end).replace(/^\n/, '');
+  }
   after = after.replace(/\n{3,}$/, '\n').replace(/^\n+$/, '');
   if (after.length > 0 && !after.endsWith('\n')) after += '\n';
   if (!dryRun) atomicWrite(path, after);

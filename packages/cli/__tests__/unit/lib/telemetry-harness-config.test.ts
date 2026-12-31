@@ -165,6 +165,49 @@ describe('COOD-124 managed harness telemetry config', () => {
       expect(codex().match(/BEGIN COODRA NEUTRAL TELEMETRY/g)).toHaveLength(1);
     });
 
+    // What Codex does once the user approves hooks: it writes its tables before the trailing comment.
+    const approvals =
+      '\n[tui]\nscreen_reader_detection_done = true\n\n[hooks.state."a:b"]\ntrusted_hash = "sha256:0"\n';
+    const withApprovals = () => {
+      writeCodex('model = "x"\n');
+      configureCodexTelemetry(paths, port);
+      writeCodex(codex().replace('# END COODRA', `${approvals}# END COODRA`));
+    };
+
+    it('still owns its block after Codex writes tables inside the markers, and keeps them on removal', () => {
+      withApprovals();
+      expect(inspectHarnessTelemetry(paths, port).codex).toBe('configured');
+      expect(configureCodexTelemetry(paths, port).action).toBe('unchanged');
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('removed');
+      expect(codex()).not.toMatch(/otel|COODRA/);
+      expect(parseToml(codex())).toEqual({
+        model: 'x',
+        tui: { screen_reader_detection_done: true },
+        hooks: { state: { 'a:b': { trusted_hash: 'sha256:0' } } },
+      });
+    });
+
+    it('changes the port without losing what Codex added', () => {
+      withApprovals();
+      expect(configureCodexTelemetry(paths, 3999).action).toBe('wrote');
+      expect(codex()).toContain('127.0.0.1:3999');
+      expect((parseToml(codex()) as Json).hooks.state['a:b'].trusted_hash).toBe('sha256:0');
+      expect(unconfigureCodexTelemetry(paths, 3999).action).toBe('removed');
+      expect(codex()).not.toContain('otel');
+    });
+
+    it.each([
+      ['a key added to [otel]', 'trace_exporter = "none"\n'],
+      ['an added [otel.*] table', '\n[otel.metrics]\nenabled = true\n'],
+    ])('treats %s as an edit and leaves the block', (_name, added) => {
+      writeCodex('');
+      configureCodexTelemetry(paths, port);
+      writeCodex(codex().replace('# END COODRA', `${added}# END COODRA`));
+      const before = codex();
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('kept');
+      expect(codex()).toBe(before);
+    });
+
     it('leaves unparseable TOML untouched', () => {
       writeCodex('this is = = not toml');
       expect(configureCodexTelemetry(paths, port).action).toBe('error');

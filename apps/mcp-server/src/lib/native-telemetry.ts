@@ -415,9 +415,8 @@ export function createNativeTelemetryReceiver(deps: {
         run = rows[0] === undefined ? null : { id: rows[0].id, projectId: project.id };
       }
       const resolvedProjectId = project?.id ?? run?.projectId ?? null;
-      // Claude Code sends its version as the `service.version` resource attribute; `app.version` is off by default.
-      const appVersion =
-        version(safe['app.version']) ?? (harness === 'codex' ? undefined : version(resource['service.version']));
+      // Only `app.version` is the agent's version: `service.version` is the desktop app's in Claude Code tab sessions.
+      const appVersion = version(safe['app.version']);
       const stored = { ...safe };
       delete stored['app.version'];
       if (appVersion !== undefined) stored['app.version'] = appVersion;

@@ -4,6 +4,13 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` left Codex's exporter in place once hooks had been approved.** Codex writes its approvals between Coodra's markers, which read as a hand edit. Coodra now removes only its own lines and keeps what Codex added.
+- **Claude desktop sessions recorded the desktop app's version as Claude Code's.** Coodra now enables `OTEL_METRICS_INCLUDE_VERSION` and records only `app.version`.
+
 ## [0.6.1] - 2026-12-31 (internal build, not published to npm)
 
 ### Fixed

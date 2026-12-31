@@ -136,17 +136,6 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
     expect((await getRunWithEverything(db, 'run'))?.events).toHaveLength(0);
   });
 
-  it('records the Claude Code version from the service.version resource attribute', async () => {
-    const receive = createNativeTelemetryReceiver({ db });
-    const input = batch();
-    input.resourceLogs[0]?.resource.attributes.push(attr('service.version', '2.1.358'));
-    const records = input.resourceLogs[0]?.scopeLogs[0]?.logRecords[0];
-    if (records) records.attributes = records.attributes.filter((a) => a.key !== 'app.version');
-    await receive('fixture', input);
-    await drainOutbox(db);
-    expect(events()[0]).toMatchObject({ app_version: '2.1.358' });
-  });
-
   const withVersions = (record: Record<string, string>, resource: Record<string, string>) => {
     const input = batch('claude_code.api_request', [attr('input_tokens', '120'), attr('cost_usd', '0.002')]);
     const log = input.resourceLogs[0]?.scopeLogs[0]?.logRecords[0];
@@ -156,23 +145,24 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
     return input;
   };
 
-  it.each([
-    ['without then with a version', {}, { 'service.version': '2.1.358' }],
-    ['with then without a version', { 'service.version': '2.1.358' }, {}],
-  ])('counts a re-delivered event once, %s', async (_name, first, second) => {
+  it('counts a re-delivered event once', async () => {
     const receive = createNativeTelemetryReceiver({ db });
-    const input = withVersions({}, first);
-    const again = structuredClone(input);
-    again.resourceLogs[0] = {
-      ...again.resourceLogs[0]!,
-      resource: withVersions({}, second).resourceLogs[0]!.resource,
-    };
+    const input = withVersions({}, { 'service.version': '20.10192.1' });
     await receive('fixture', input);
-    await receive('fixture', again); // while still queued
+    await receive('fixture', input); // while still queued
     await drainOutbox(db);
-    await receive('fixture', again); // after it was persisted
+    await receive('fixture', input); // after it was persisted
     await drainOutbox(db);
     expect(events()).toHaveLength(1);
+    // The desktop app's version is not the agent's.
+    expect(events()[0]).toMatchObject({ app_version: null, input_tokens: 120 });
+  });
+
+  it('records the Claude Code version from app.version, not the desktop app version', async () => {
+    const receive = createNativeTelemetryReceiver({ db });
+    await receive('fixture', withVersions({ 'app.version': '2.1.358' }, { 'service.version': '20.10192.1' }));
+    await drainOutbox(db);
+    expect(events()[0]).toMatchObject({ app_version: '2.1.358' });
   });
 
   it('keeps only well-formed versions, from the resource, in the queue and the row', async () => {

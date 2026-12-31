@@ -1,6 +1,6 @@
 {
   "name": "@coodra/cli",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": false,
   "description": "Coodra CLI - plugin-native memory, Work Packs, Deep Wiki, Graphify, and policy governance for AI coding agents.",
   "license": "Apache-2.0",
