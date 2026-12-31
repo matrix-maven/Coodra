@@ -122,6 +122,6 @@ describe('http-roundtrip — team mode auth surface', () => {
     if (!boot.http) throw new Error('expected http handle');
     const res = await fetch(`${boot.http.url}/healthz`);
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('ok');
+    expect(await res.json()).toMatchObject({ ok: true, service: 'mcp-server' });
   });
 });

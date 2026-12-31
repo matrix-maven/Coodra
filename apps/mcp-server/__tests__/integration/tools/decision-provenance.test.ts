@@ -35,6 +35,8 @@ describe('Decision provenance — local capture contract', () => {
   let close: () => Promise<void>;
   let registry: ToolRegistry;
   beforeEach(() => {
+    // Provenance is local-only, and CI runs this suite with COODRA_MODE=team.
+    vi.stubEnv('COODRA_MODE', 'solo');
     const client = createDbClient({ mode: 'solo', sqlite: { path: ':memory:', skipPragmas: true } });
     const handle = client.asInternalHandle();
     if (handle.kind !== 'sqlite') throw new Error('SQLite required');

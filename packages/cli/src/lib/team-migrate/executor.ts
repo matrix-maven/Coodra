@@ -369,7 +369,7 @@ async function migrateChildren(input: ExecuteMigrationInput, attemptId: string):
         createdByUserId: p.createdByUserId ?? input.plan.clerkUserId,
         createdAt: p.createdAt,
       })
-      .onConflictDoNothing({ target: postgresSchema.contextPacks.runId });
+      .onConflictDoNothing({ target: postgresSchema.contextPacks.id });
     contextPacks += 1;
   }
 
@@ -500,14 +500,25 @@ async function rewriteLocalProjectIds(input: ExecuteMigrationInput): Promise<voi
   // `_migration_attempts` row stays markable as failed — the
   // operator's `team migrate --rollback` then unwinds cloud +
   // restores the snapshot cleanly.
+  // Ask the database which columns name a project, so a table added later cannot be left behind.
+  const projectColumns = input.local.raw
+    .prepare(
+      `SELECT m.name AS tbl, c.name AS col
+         FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'project_id'
+        WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
+       UNION
+       SELECT m.name, f."from"
+         FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f ON f."table" = 'projects'
+        WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'`,
+    )
+    .all() as Array<{ tbl: string; col: string }>;
   const rewrite = input.local.raw.transaction((entries: ReadonlyArray<[string, string]>) => {
     input.local.raw.exec('PRAGMA defer_foreign_keys = ON');
     for (const [oldId, newId] of entries) {
       input.local.raw.prepare('UPDATE projects SET id = ? WHERE id = ?').run(newId, oldId);
-      input.local.raw.prepare('UPDATE runs SET project_id = ? WHERE project_id = ?').run(newId, oldId);
-      input.local.raw.prepare('UPDATE context_packs SET project_id = ? WHERE project_id = ?').run(newId, oldId);
-      input.local.raw.prepare('UPDATE policies SET project_id = ? WHERE project_id = ?').run(newId, oldId);
-      input.local.raw.prepare('UPDATE policy_decisions SET project_id = ? WHERE project_id = ?').run(newId, oldId);
+      for (const { tbl, col } of projectColumns) {
+        input.local.raw.prepare(`UPDATE "${tbl}" SET "${col}" = ? WHERE "${col}" = ?`).run(newId, oldId);
+      }
     }
   });
   rewrite(Object.entries(map));
