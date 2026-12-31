@@ -81,6 +81,17 @@ describe('TaskSchedulerDaemonManager', () => {
     expect(launcher).not.toContain('https:\\\\example.com\\\\api\\\\v1');
   });
 
+  it('writes a shared log through one merged stream, so PowerShell opens the file once', async () => {
+    const manager = new TaskSchedulerDaemonManager({ coodraHome, execa: fakeRun() });
+
+    await manager.install(unit());
+
+    const launcher = await readFile(join(coodraHome, 'tasks', 'web.ps1'), 'utf8');
+    expect(launcher.match(/web\.log/g)).toHaveLength(1);
+    expect(launcher).toContain('2>&1 | ForEach-Object');
+    expect(launcher).toContain("$ErrorActionPreference = 'Continue'");
+  });
+
   it('maps running and ready task states to daemon status', async () => {
     const running = new TaskSchedulerDaemonManager({ coodraHome, execa: fakeRun('Status: Running\r\n') });
     await expect(running.status('web')).resolves.toEqual({ name: 'web', state: 'running' });

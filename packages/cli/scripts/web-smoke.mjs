@@ -78,6 +78,14 @@ async function waitFor(port, path, attempts = 30) {
   return false;
 }
 
+async function waitForClosed(port, path, attempts = 20) {
+  for (let i = 0; i < attempts; i++) {
+    if ((await probe(port, path)) === 0) return true;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
 function dumpLogs() {
   for (const name of ['mcp-server', 'web']) {
     const p = join(coodraHome, 'logs', `${name}.log`);
@@ -123,6 +131,11 @@ async function main() {
   assert(await waitFor(MCP_PORT, '/healthz'), `mcp-server /healthz 200 on :${MCP_PORT}`);
   assert(await waitFor(WEB_PORT, '/api/healthz'), `web /api/healthz 200 on :${WEB_PORT}`);
   runCli(['status'], { allowNonZero: true });
+
+  // Ending a scheduled task must take the daemon with it, not only the launcher.
+  runCli(['stop']);
+  assert(await waitForClosed(MCP_PORT, '/healthz'), `mcp-server gone from :${MCP_PORT} after stop`);
+  assert(await waitForClosed(WEB_PORT, '/api/healthz'), `web gone from :${WEB_PORT} after stop`);
 
   log('ALL WEB SMOKE ASSERTIONS PASSED');
 }

@@ -112,9 +112,21 @@ function renderLauncher(unit: DaemonUnit): string {
   if (unit.workingDir !== undefined) lines.push(`Set-Location -LiteralPath ${quotePowerShellLiteral(unit.workingDir)}`);
 
   const command = ['&', quotePowerShellLiteral(unit.command), ...unit.args.map(quotePowerShellLiteral)].join(' ');
-  const stdout = unit.stdoutPath !== undefined ? `>> ${quotePowerShellLiteral(unit.stdoutPath)}` : '> $null';
-  const stderr = unit.stderrPath !== undefined ? `2>> ${quotePowerShellLiteral(unit.stderrPath)}` : '2> $null';
-  lines.push(`${command} ${stdout} ${stderr}`);
+  // Windows PowerShell turns each line a program writes to stderr into an error record, which
+  // under 'Stop' ends the launcher and the daemon with it.
+  lines.push("$ErrorActionPreference = 'Continue'");
+  if (unit.stdoutPath !== undefined && unit.stdoutPath === unit.stderrPath) {
+    // Two redirects cannot share a file: PowerShell fails the second open and never runs the
+    // program. Merge the streams and write them once, as plain UTF-8 lines.
+    lines.push('try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}');
+    const log = quotePowerShellLiteral(unit.stdoutPath);
+    lines.push(`${command} 2>&1 | ForEach-Object { "$_" } | Out-File -LiteralPath ${log} -Append -Encoding utf8`);
+  } else {
+    const stdout = unit.stdoutPath !== undefined ? `>> ${quotePowerShellLiteral(unit.stdoutPath)}` : '> $null';
+    const stderr = unit.stderrPath !== undefined ? `2>> ${quotePowerShellLiteral(unit.stderrPath)}` : '2> $null';
+    lines.push(`${command} ${stdout} ${stderr}`);
+  }
+  lines.push('exit $LASTEXITCODE');
   return `${lines.join('\r\n')}\r\n`;
 }
 
