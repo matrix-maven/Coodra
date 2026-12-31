@@ -528,3 +528,7 @@ Requested-versus-observed model: Claude Code and Codex report the observed model
 
 Remaining for COOD-118: Cursor, Devin and Antigravity cells (need signed-in CLIs and isolated plugin configuration), and any Postgres sharing (scoped separately).
 
+
+## Batch 1 verification and 0.6.4 upgrade — 31 December 2026
+
+COOD-125, 116, 124 and 122 were exercised, independently verified, merged (`f66966e`) and installed locally as 0.6.4 (not published to npm). COOD-116, 124 and 125 keep open acceptance items. Results and the open list: `evidence/epic-2-batch-1-2026-12-31.md`.
