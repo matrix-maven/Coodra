@@ -34,6 +34,7 @@ import { teamConfigCheck } from './checks/36-team-config.js';
 import { webHealthzCheck } from './checks/37-web-healthz.js';
 import { tunnelReachabilityCheck } from './checks/38-tunnel-reachability.js';
 import { codexHookRegistrationCheck } from './checks/39-codex-hook-registration.js';
+import { nativeTelemetryCheck } from './checks/40-native-telemetry.js';
 import type { Check } from './types.js';
 
 /**
@@ -123,6 +124,8 @@ export const ALL_CHECKS: readonly Check[] = tagEssential([
   // Web Bundle W4 (2026-05-13) — Cloudflare tunnel reachability when
   // COODRA_PUBLIC_URL is set.
   tunnelReachabilityCheck,
+  // COOD-124 — native telemetry choice versus harness exporter settings.
+  nativeTelemetryCheck,
 ]);
 
 /**

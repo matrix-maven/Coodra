@@ -81,6 +81,8 @@ export const ClaudeCodeHookPayloadSchema = z
     session_id: z.string().min(1),
     tool_name: z.string().optional(),
     tool_input: z.unknown().optional(),
+    tool_response: z.unknown().optional(),
+    stop_hook_active: z.boolean().optional(),
     tool_use_id: z.string().optional(),
     permission_mode: z.string().optional(),
     cwd: z.string().optional(),

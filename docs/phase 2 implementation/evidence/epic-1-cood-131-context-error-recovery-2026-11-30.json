@@ -1,0 +1,933 @@
+{
+  "date": "2026-11-30",
+  "issue": "COOD-131",
+  "baseCommit": "70b2f645b281c6e781e28449e4653b619ae2b634",
+  "sourceSha256": {
+    "apps/mcp-server/src/tools/lifecycle-event/handler.ts": "4582bd009bb62a138866c2835ab7092331ab0558f1ca520ae54913d4a9e92b92",
+    "apps/mcp-server/src/lib/checkpoint.ts": "4088cf2d22cbd94aa3c785577c0f7824ba370ac2cceb6339155f21506b8de692",
+    "scripts/acceptance/claude-context-recovery/run.py": "47792b42ba96693e57b222851fd66c49085e32461bef1798ecb3c5064c553782",
+    "scripts/acceptance/claude-context-recovery/setup.ts": "6569aec2f44ddc63d6e048965775f74979c5895e715e57a3794c376306996636",
+    "scripts/acceptance/claude-context-recovery/record-hook.py": "639efe4c090eacab8c4112603b872f8c747cea2a9bc06e4729ae35a0c33dd7a3"
+  },
+  "scope": "Actual Claude Code 2.1.330 native execution, injected localhost API context error and scripted responses. No inference, natural provider overflow, delegation or plugin upgrade claim.",
+  "cases": {
+    "request": {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.330",
+      "configuredModel": "claude-sonnet-5-5 (scripted; no inference)",
+      "baseCommit": "70b2f645b281c6e781e28449e4653b619ae2b634",
+      "checkpoint": "request",
+      "blockingControl": false,
+      "sessionId": "f375c184-b68f-42c5-af00-202eedb41386",
+      "elapsedSeconds": 3.96,
+      "timedOut": false,
+      "exitCode": 0,
+      "api": {
+        "mainRequests": 8,
+        "errorInjected": true,
+        "summaryRequests": 2
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "session_id": "f375c184-b68f-42c5-af00-202eedb41386",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [
+          {
+            "id": "ckpt_0c59c8d3-0774-4740-8fe5-8e7bd5f9b8cb",
+            "status": "bypassed",
+            "attempts": 0,
+            "source_run_id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          },
+          {
+            "id": "ckpt_14435a69-ad33-4058-9054-ca120e692743",
+            "status": "bypassed",
+            "attempts": 2,
+            "source_run_id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          }
+        ],
+        "packs": [],
+        "queue": [],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PostCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SessionStart",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "Stop",
+            "phase": "mcp_call",
+            "n": 3
+          },
+          {
+            "tool_name": "SubagentStop",
+            "phase": "mcp_call",
+            "n": 2
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "frozenBeforeSummaryWithoutRetrySpent": true,
+        "restoredNoteReachedNextMainRequest": true,
+        "ignoredRequestsBoundedlyBypassed": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "compact"
+        },
+        {
+          "hook_event_name": "PostCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        }
+      ],
+      "apiReceipts": [
+        {
+          "at": 1796038375.7642932,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 2,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__get_run_id"
+        },
+        {
+          "at": 1796038375.847043,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 5,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__record_decision"
+        },
+        {
+          "at": 1796038375.928349,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 8,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Write"
+        },
+        {
+          "at": 1796038376.02036,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Read"
+        },
+        {
+          "at": 1796038376.099864,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 14,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "injected_context_limit_400"
+        },
+        {
+          "at": 1796038377.044095,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": true,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "scripted_summary"
+        },
+        {
+          "at": 1796038377.098731,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": true,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "scripted_summary"
+        },
+        {
+          "at": 1796038377.2073522,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 5,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": true,
+          "action": "scripted_final"
+        },
+        {
+          "at": 1796038378.240769,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 8,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": true,
+          "action": "scripted_final"
+        },
+        {
+          "at": 1796038378.285888,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": true,
+          "action": "scripted_final"
+        }
+      ],
+      "beforeError": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "session_id": "f375c184-b68f-42c5-af00-202eedb41386",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 1
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "atCompaction": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "session_id": "f375c184-b68f-42c5-af00-202eedb41386",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [
+          {
+            "id": "ckpt_0c59c8d3-0774-4740-8fe5-8e7bd5f9b8cb",
+            "status": "issued",
+            "attempts": 0,
+            "source_run_id": "run:d3886626-6c4d-435c-aa91-05e3f440e9aa:f375c184-b68f-42c5-af00-202eedb41386:ca9aa525-f29b-4e03-a214-c6507dc9c01a",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          }
+        ],
+        "packs": [],
+        "queue": [],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      }
+    },
+    "off": {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.330",
+      "configuredModel": "claude-sonnet-5-5 (scripted; no inference)",
+      "baseCommit": "70b2f645b281c6e781e28449e4653b619ae2b634",
+      "checkpoint": "off",
+      "blockingControl": false,
+      "sessionId": "0aa35b35-bc67-4b99-b6c4-4c29c972f3f9",
+      "elapsedSeconds": 1.72,
+      "timedOut": false,
+      "exitCode": 0,
+      "api": {
+        "mainRequests": 6,
+        "errorInjected": true,
+        "summaryRequests": 2
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:8f914162-3993-4c61-986e-6f3ba33383e8:0aa35b35-bc67-4b99-b6c4-4c29c972f3f9:88357359-af71-47d3-ac0d-7fa37714a017",
+            "session_id": "0aa35b35-bc67-4b99-b6c4-4c29c972f3f9",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 2
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SessionStart",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "SubagentStop",
+            "phase": "mcp_call",
+            "n": 2
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "offDidNotRequestOrFreeze": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "compact"
+        },
+        {
+          "hook_event_name": "PostCompact",
+          "trigger": "auto",
+          "source": null
+        },
+        {
+          "hook_event_name": "Stop",
+          "trigger": null,
+          "source": null
+        }
+      ],
+      "apiReceipts": [
+        {
+          "at": 1796037348.9401128,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 2,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__get_run_id"
+        },
+        {
+          "at": 1796037349.001985,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 5,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__record_decision"
+        },
+        {
+          "at": 1796037349.059616,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 8,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Write"
+        },
+        {
+          "at": 1796037349.123661,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Read"
+        },
+        {
+          "at": 1796037349.194519,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 14,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "injected_context_limit_400"
+        },
+        {
+          "at": 1796037349.22752,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": true,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "scripted_summary"
+        },
+        {
+          "at": 1796037349.2559612,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": true,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "scripted_summary"
+        },
+        {
+          "at": 1796037349.351105,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 5,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "scripted_final"
+        }
+      ],
+      "beforeError": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:8f914162-3993-4c61-986e-6f3ba33383e8:0aa35b35-bc67-4b99-b6c4-4c29c972f3f9:88357359-af71-47d3-ac0d-7fa37714a017",
+            "session_id": "0aa35b35-bc67-4b99-b6c4-4c29c972f3f9",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 1
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "atCompaction": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:8f914162-3993-4c61-986e-6f3ba33383e8:0aa35b35-bc67-4b99-b6c4-4c29c972f3f9:88357359-af71-47d3-ac0d-7fa37714a017",
+            "session_id": "0aa35b35-bc67-4b99-b6c4-4c29c972f3f9",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 1
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      }
+    },
+    "blocking_control": {
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error.",
+      "version": "2.1.330",
+      "checkpoint": "request",
+      "blockingControl": true,
+      "sessionId": "f7131ce7-4e93-425e-a667-3b100eaf7558",
+      "elapsedSeconds": 2.42,
+      "timedOut": false,
+      "exitCode": 1,
+      "api": {
+        "mainRequests": 5,
+        "errorInjected": true,
+        "summaryRequests": 0
+      },
+      "store": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:2987da8e-0ea1-4c25-aa5d-f2058ad73d59:f7131ce7-4e93-425e-a667-3b100eaf7558:6bc3d4c4-9264-4dce-8354-469e965a788d",
+            "session_id": "f7131ce7-4e93-425e-a667-3b100eaf7558",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [
+          {
+            "id": "ckpt_b4943f6d-2745-452b-af82-29c68c20c1a0",
+            "status": "issued",
+            "attempts": 0,
+            "source_run_id": "run:2987da8e-0ea1-4c25-aa5d-f2058ad73d59:f7131ce7-4e93-425e-a667-3b100eaf7558:6bc3d4c4-9264-4dce-8354-469e965a788d",
+            "context_pack_id": null,
+            "omissions_json": "{\"queuePending\":0,\"queueDead\":0,\"remainingUncovered\":0,\"invalidEnvelopes\":0}"
+          }
+        ],
+        "packs": [],
+        "queue": [],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "PreCompact",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "StopFailure",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "post",
+            "n": 1
+          },
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      },
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "blockingControlFailedRequest": true
+      },
+      "passed": true,
+      "nativeHookOrder": [
+        {
+          "hook_event_name": "SessionStart",
+          "trigger": null,
+          "source": "startup"
+        },
+        {
+          "hook_event_name": "PreCompact",
+          "trigger": "auto",
+          "source": null
+        }
+      ],
+      "apiReceipts": [
+        {
+          "at": 1796037143.785274,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 2,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__get_run_id"
+        },
+        {
+          "at": 1796037143.855736,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 5,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "mcp__coodra__record_decision"
+        },
+        {
+          "at": 1796037143.920745,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 8,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Write"
+        },
+        {
+          "at": 1796037143.9881759,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 11,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "Read"
+        },
+        {
+          "at": 1796037144.050682,
+          "path": "/v1/messages?beta=true",
+          "messageCount": 14,
+          "summary": false,
+          "stream": true,
+          "toolCount": 12,
+          "recoveryNoteReceived": false,
+          "action": "injected_context_limit_400"
+        }
+      ],
+      "beforeError": {
+        "runs": [
+          {
+            "id": "run:__global__:orphan-backfill-0008",
+            "session_id": "orphan-backfill-0008",
+            "compaction_nudged_at": null
+          },
+          {
+            "id": "run:2987da8e-0ea1-4c25-aa5d-f2058ad73d59:f7131ce7-4e93-425e-a667-3b100eaf7558:6bc3d4c4-9264-4dce-8354-469e965a788d",
+            "session_id": "f7131ce7-4e93-425e-a667-3b100eaf7558",
+            "compaction_nudged_at": null
+          }
+        ],
+        "snapshots": [],
+        "packs": [],
+        "queue": [
+          {
+            "queue": "run_event",
+            "status": "pending",
+            "n": 1
+          }
+        ],
+        "decisions": 1,
+        "events": [
+          {
+            "tool_name": "Write",
+            "phase": "pre",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_binding",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__decision_provenance",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "coodra__record_decision",
+            "phase": "mcp_call",
+            "n": 1
+          },
+          {
+            "tool_name": "user_prompt",
+            "phase": "mcp_call",
+            "n": 1
+          }
+        ]
+      }
+    }
+  },
+  "validation": {
+    "integration": 444,
+    "unit": 374,
+    "typecheck": "pass",
+    "build": "pass",
+    "format": "pass"
+  },
+  "failedEvidenceRetained": [
+    "Native before-fix run 85fb3357-d44b-425b-af2d-3add970c68a3 compacted but no snapshot/recovery note existed before Stop; queue timing regression reproduced.",
+    "Native intermediate run c3b5be4e-1c89-44d7-ac4d-b06cabee30a4 froze/restored but left older snapshot issued after newer attempt bypass; exact-membership regression reproduced.",
+    "Initial harness probes mis-specified record_decision.projectSlug and misclassified summary requests; excluded from accepted matrix.",
+    "A later on-run assertion incorrectly required attempts=2 for every bypassed snapshot; corrected to the shared sum of two including the zero-attempt frozen snapshot."
+  ],
+  "limitations": [
+    "Natural provider overflow unverified",
+    "Synthetic usage/cost values are not incurred billing",
+    "Generated hooks projected to bare stdio; not installed-plugin upgrade",
+    "Startup SessionStart MCP unavailable; SessionEnd can run after MCP disconnect, trailing lifecycle receipts may remain queued",
+    "Three-second persistence wait may expire; later authorized checkpoint must recover queued evidence",
+    "Quality, delegation/task, Postgres/team/sync, live Codex and capture-permission acceptance remain separate"
+  ]
+}

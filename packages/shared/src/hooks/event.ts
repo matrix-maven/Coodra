@@ -139,6 +139,10 @@ export const HookEventSchema = z
     toolName: z.string(),
     filePath: z.string().optional(),
     toolInput: z.unknown(),
+    /** Native result when supplied; privacy/limits apply before persistence. */
+    toolResult: z.unknown().optional(),
+    executionStatus: z.enum(['succeeded', 'failed', 'unknown']).optional(),
+    stopHookActive: z.boolean().optional(),
     permissionMode: z.string().optional(),
     cwd: z.string().optional(),
     projectSlug: z.string().optional(),

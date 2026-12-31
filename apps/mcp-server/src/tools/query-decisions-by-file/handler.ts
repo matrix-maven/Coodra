@@ -1,10 +1,10 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
-
 import { type DbHandle, lookupProjectBySlug, postgresSchema, sqliteSchema } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
 import { and, desc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { ToolContext } from '../../framework/tool-context.js';
+import { readDecisionProvenance } from '../../lib/decision-provenance.js';
 import { computeGraphFreshness, type GraphStaleness } from '../../lib/graph-freshness.js';
 import type { QueryDecisionsByFileInput, QueryDecisionsByFileOutput } from './schema.js';
 
@@ -462,6 +462,7 @@ export function createQueryDecisionsByFileHandler(deps: QueryDecisionsByFileHand
       filePath: input.filePath,
       blastRadius,
       decisions: rows.map((row) => ({
+        provenance: readDecisionProvenance(deps.db, row.id),
         id: row.id,
         runId: row.runId,
         description: row.description,

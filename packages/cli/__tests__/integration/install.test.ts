@@ -133,4 +133,84 @@ describe('runInstallCommand — integration', () => {
     expect(parsed.next).toEqual(['coodra start', 'coodra doctor', 'coodra agent add <agent>', 'coodra init']);
     expect(parsed.pluginInstallers).toBeUndefined();
   });
+
+  describe('COOD-124 default telemetry', () => {
+    const install = async (home: string, userHome: string, extra: Record<string, unknown> = {}) => {
+      const { io, stdout } = makeIO();
+      await expect(
+        runInstallCommand(
+          {
+            home,
+            userHome,
+            env: {},
+            graphifyRunner: async () => ({ ok: true }),
+            graphifyProbeUv: async () => true,
+            graphifyVerify: async () => ({ ok: true }),
+            ...extra,
+          },
+          io,
+        ),
+      ).rejects.toThrow('__exit__:0');
+      return stdout.join('');
+    };
+    const setup = async () => {
+      const home = await mkdtemp(join(tmpdir(), 'coodra-install-home-'));
+      const userHome = await mkdtemp(join(tmpdir(), 'coodra-install-userhome-'));
+      await mkdir(join(userHome, '.claude'), { recursive: true });
+      await mkdir(join(userHome, '.codex'), { recursive: true });
+      return { home, userHome };
+    };
+
+    it('enables metadata-only collection for detected harnesses, explains it, and is idempotent', async () => {
+      const { home, userHome } = await setup();
+      const out = await install(home, userHome);
+      expect(out).toContain('Native telemetry');
+      expect(out).toContain('metadata only');
+      expect(out).toContain('coodra telemetry disable');
+      expect(await readFile(join(home, '.env'), 'utf8')).toMatch(/^COODRA_TELEMETRY_ENABLED=1$/m);
+      const settings = JSON.parse(await readFile(join(userHome, '.claude', 'settings.json'), 'utf8'));
+      expect(settings.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT).toBe('http://127.0.0.1:3100/telemetry/claude_code/v1/logs');
+      const codex = await readFile(join(userHome, '.codex', 'config.toml'), 'utf8');
+      expect(codex).toContain('/telemetry/codex/v1/logs');
+      // Reinstall/upgrade: no duplicate block, settings unchanged.
+      await install(home, userHome);
+      expect(await readFile(join(userHome, '.codex', 'config.toml'), 'utf8')).toBe(codex);
+    });
+
+    it('--no-telemetry opts out, removes Coodra exporters, and later installs keep it off', async () => {
+      const { home, userHome } = await setup();
+      await install(home, userHome);
+      const out = await install(home, userHome, { telemetry: false });
+      expect(out).toContain('--no-telemetry');
+      expect(await readFile(join(home, '.env'), 'utf8')).toMatch(/^COODRA_TELEMETRY_ENABLED=0$/m);
+      const settings = JSON.parse(await readFile(join(userHome, '.claude', 'settings.json'), 'utf8'));
+      expect(settings.env).toBeUndefined();
+      expect(await readFile(join(userHome, '.codex', 'config.toml'), 'utf8')).not.toContain('COODRA NEUTRAL');
+      // Upgrade/reinstall without the flag must not re-enable.
+      const again = await install(home, userHome);
+      expect(again).toContain('opted out earlier');
+      expect(await readFile(join(home, '.env'), 'utf8')).toMatch(/^COODRA_TELEMETRY_ENABLED=0$/m);
+      expect(await readFile(join(userHome, '.codex', 'config.toml'), 'utf8')).not.toContain('COODRA NEUTRAL');
+    });
+
+    it('reports a conflict instead of redirecting an existing exporter', async () => {
+      const { home, userHome } = await setup();
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(
+        join(userHome, '.claude', 'settings.json'),
+        JSON.stringify({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example' } }),
+      );
+      const out = await install(home, userHome);
+      expect(out).toContain('did not redirect it');
+      const settings = JSON.parse(await readFile(join(userHome, '.claude', 'settings.json'), 'utf8'));
+      expect(settings.env).toEqual({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example' });
+    });
+
+    it('dry-run writes no harness settings', async () => {
+      const { home, userHome } = await setup();
+      await install(home, userHome, { dryRun: true });
+      await expect(stat(join(userHome, '.claude', 'settings.json'))).rejects.toThrow();
+      await expect(stat(join(userHome, '.codex', 'config.toml'))).rejects.toThrow();
+    });
+  });
 });

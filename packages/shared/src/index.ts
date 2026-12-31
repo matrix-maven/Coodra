@@ -1,3 +1,18 @@
+export {
+  type CapturedValue,
+  type CapturePolicy,
+  CHECKPOINT_LIFECYCLE_MARKERS,
+  CHECKPOINT_MUTATING_TOOLS,
+  captureLifecycleEvidence,
+  capturePolicySchema,
+  captureValue,
+  checkpointPolicySchema,
+  type LifecycleEvidence,
+  lifecycleEvidenceSchema,
+  resolveCheckpointPolicy,
+  type WorkPackBinding,
+  workPackBindingSchema,
+} from './capture.js';
 export { type BaseEnv, baseEnvSchema, loadBaseEnv, parseEnv } from './config.js';
 export {
   COODRA_MCP_TOOL_NAMES,
@@ -23,6 +38,7 @@ export {
   UnauthorizedError,
   ValidationError,
 } from './errors/index.js';
+export { applyPatchExecution, applyPatchPaths } from './hooks/apply-patch.js';
 export {
   type GenerateRunEventKeyArgs,
   type GenerateRunKeyArgs,
@@ -88,6 +104,20 @@ export {
   runDiffFilesChangedSchema,
   truncateUnifiedDiff,
 } from './run-diff.js';
+export {
+  DEFAULT_GRACE_MS,
+  type DisagreementCode,
+  type HookObservation,
+  type NotComparableReason,
+  nativeToolUseIdFromHookKey,
+  type ReconciledOperation,
+  type ReconcileInput,
+  type ReconcileResult,
+  type ReconcileSummary,
+  type ReconciliationStatus,
+  reconcileToolOperations,
+  type TelemetryToolResult,
+} from './telemetry-reconciliation.js';
 export {
   defaultWorkflowPolicy,
   parseWorkflowPolicy,

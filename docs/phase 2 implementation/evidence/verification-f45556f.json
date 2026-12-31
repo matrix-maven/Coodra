@@ -1,0 +1,266 @@
+{
+  "commit": "f45556f4072871ad4dfb48a6c0ba3bdce513f1fd",
+  "scope": "Report-only verification of Revision 12 R1/R2 and related checkpoint bypass/attempt cases",
+  "logs": "/private/tmp/cood-104-verify-f45556f",
+  "suiteCommands": [
+    {
+      "package": "shared",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "shared",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "db",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "db",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "lifecycle",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "lifecycle",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "cli",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "cli",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "mcp-server",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "mcp-server",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "web-v2",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "web-v2",
+      "suite": "typecheck",
+      "exit": 0
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "test:unit",
+      "exit": 0
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "typecheck",
+      "exit": 0
+    }
+  ],
+  "unitCounts": {
+    "mcp-server": 377,
+    "lifecycle": 65,
+    "web-v2": 93,
+    "sync-daemon": 16,
+    "shared": 469,
+    "db": 178,
+    "cli": 683
+  },
+  "mcpIntegration": 461,
+  "biome": {
+    "exit": 0,
+    "warnings": 24
+  },
+  "migrationLock": "8 blocks passed",
+  "nativeContextControls": "Not executed: pinned Claude 2.1.330 binary no longer exists; installed 2.1.358 is not the declared pin",
+  "probes": {
+    "verification-bounded-budget-probe-2026-12-01": {
+      "plans": [
+        {
+          "action": "request",
+          "attempt": 1,
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "request",
+          "attempt": 2,
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "bypass",
+          "meaningfulInSnapshot": 1
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        }
+      ],
+      "afterAnotherMutation": {
+        "action": "request",
+        "attempt": 1
+      },
+      "snapshots": [
+        {
+          "status": "bypassed",
+          "attempts": 2
+        },
+        {
+          "status": "issued",
+          "attempts": 1
+        }
+      ],
+      "uncovered": 202
+    },
+    "verification-manual-bypass-probe-2026-12-01": {
+      "explicitBypassSnapshot": "ckpt_858a72eb-da81-4e4f-9ff1-03bb0abe0610",
+      "nextStop": {
+        "action": "none"
+      },
+      "rows": [
+        {
+          "id": "ckpt_858a72eb-da81-4e4f-9ff1-03bb0abe0610",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        }
+      ]
+    },
+    "reverification-overlapping-bypass-2026-12-01": {
+      "older": "ckpt_bf2af507-c867-4c75-a83b-ed3d2e0a50a2",
+      "bypassed": "ckpt_5494ee59-d589-488e-900b-62c0e2032e07",
+      "nextStop": {
+        "action": "none"
+      },
+      "rows": [
+        {
+          "id": "ckpt_bf2af507-c867-4c75-a83b-ed3d2e0a50a2",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        },
+        {
+          "id": "ckpt_5494ee59-d589-488e-900b-62c0e2032e07",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        }
+      ]
+    },
+    "reverification-new-work-outside-bound-2026-12-01": {
+      "first": {
+        "action": "request",
+        "attempt": 1,
+        "id": "ckpt_dfef66a9-39c5-46d3-9eaf-5bf47207dbb3"
+      },
+      "afterNewWork": {
+        "action": "request",
+        "attempt": 1,
+        "id": "ckpt_ee5698bd-d637-49b4-a1f2-4929647b4dd1",
+        "containsNew": true
+      },
+      "retry": {
+        "action": "request",
+        "attempt": 2
+      },
+      "next": {
+        "action": "bypass"
+      },
+      "rows": [
+        {
+          "id": "ckpt_dfef66a9-39c5-46d3-9eaf-5bf47207dbb3",
+          "status": "issued",
+          "attempts": 1,
+          "attempt_id": "ckpt_dfef66a9-39c5-46d3-9eaf-5bf47207dbb3"
+        },
+        {
+          "id": "ckpt_ee5698bd-d637-49b4-a1f2-4929647b4dd1",
+          "status": "bypassed",
+          "attempts": 2,
+          "attempt_id": "ckpt_ee5698bd-d637-49b4-a1f2-4929647b4dd1"
+        }
+      ]
+    },
+    "covered-attempt-budget": {
+      "first": {
+        "action": "request",
+        "attempt": 1
+      },
+      "second": {
+        "action": "request",
+        "attempt": 2
+      },
+      "oldSnapshotCovered": true,
+      "afterLateArrival": {
+        "action": "request",
+        "attempt": 2
+      },
+      "rows": [
+        {
+          "id": "ckpt_ebd22dde-d0a8-4c6d-bb81-000ba082d265",
+          "status": "covered",
+          "attempts": 1,
+          "attempt_id": "ckpt_ebd22dde-d0a8-4c6d-bb81-000ba082d265"
+        },
+        {
+          "id": "ckpt_dc43395f-a0a9-47ee-a10f-aac37ad73751",
+          "status": "issued",
+          "attempts": 1,
+          "attempt_id": "ckpt_ebd22dde-d0a8-4c6d-bb81-000ba082d265"
+        },
+        {
+          "id": "ckpt_f4d4eb0b-6561-4e03-8fd9-203a14872658",
+          "status": "issued",
+          "attempts": 1,
+          "attempt_id": "ckpt_ebd22dde-d0a8-4c6d-bb81-000ba082d265"
+        }
+      ]
+    },
+    "bypass-reminder": {
+      "action": "none",
+      "note": "Interrupted checkpoint capture (Coodra). Work from these earlier Runs has no validated checkpoint Context Pack:\n- Run `r`: 2 evidence item(s) not yet covered by a saved checkpoint.\nTo finish one: call coodra__checkpoint_snapshot (action \"issue\", sourceRunId = that Run), read the events with\ncoodra__read_run_evidence, then coodra__save_context_pack with runId = that SOURCE Run (not your own Run) and\nmeta.checkpoint exactly as returned in saveWith (saveWith.runId names the Run to use).\nDo not treat this as covered until the save response reports checkpoint.covered true. Ignore it if unrelated.",
+      "rows": [
+        {
+          "id": "ckpt_5f8f6e27-cee2-4f3b-914a-22200e7464fd",
+          "status": "bypassed"
+        },
+        {
+          "id": "ckpt_e35f9df2-250f-4021-aa32-92dc08c9e6a8",
+          "status": "issued"
+        }
+      ]
+    },
+    "resume-control": {
+      "quiet": "none",
+      "manualResumeCovered": true,
+      "afterSave": "none",
+      "newWork": "request",
+      "newWorkAttempt": 1
+    }
+  },
+  "passedTests": 2342
+}

@@ -531,6 +531,8 @@ export async function deleteProject(db: DbHandle, projectId: string): Promise<De
 const DEPENDENT_PROJECT_TABLES = [
   'audit_events',
   'memory_access_events',
+  'native_telemetry_events',
+  'checkpoint_snapshots',
   'memory_access_daily',
   'memory_cohorts',
   'control_attestations',
@@ -578,9 +580,32 @@ function deleteProjectSqlite(
   projectSlug: string,
 ): { projectsDeleted: number; cascade: ResetProjectResult } {
   // ---- phase 1: dependents -----------------------------------------
+  // COOD-124: project-neutral telemetry may still be unattributed (project_id NULL) for sessions
+  // that belong to this project's Runs. Clear those rows and their queued writes first, while the
+  // Runs still exist, so deleted evidence cannot come back as "unattributed" or re-attach.
+  const runSessions = 'SELECT session_id FROM runs WHERE project_id = ? AND agent_type = ';
+  for (const harness of ['claude_code', 'codex']) {
+    raw
+      .prepare(
+        `DELETE FROM native_telemetry_events WHERE project_id IS NULL AND harness = ? AND session_id IN (${runSessions}?)`,
+      )
+      .run(harness, projectId, harness);
+    raw
+      .prepare(
+        `DELETE FROM pending_jobs WHERE queue = 'native_telemetry' AND json_extract(payload, '$.projectId') IS NULL
+           AND json_extract(payload, '$.harness') = ? AND json_extract(payload, '$.sessionId') IN (${runSessions}?)`,
+      )
+      .run(harness, projectId, harness);
+  }
   for (const table of DEPENDENT_PROJECT_TABLES) {
     raw.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
   }
+  // Native telemetry jobs are normally stamped with project_id (handled above); this also
+  // clears any whose payload names the project but which carry no stamp, so a queued job
+  // can never outlive its project and dead-letter on a missing foreign key.
+  raw
+    .prepare("DELETE FROM pending_jobs WHERE queue = 'native_telemetry' AND json_extract(payload, '$.projectId') = ?")
+    .run(projectId);
 
   // ---- phase 2: the counted core ------------------------------------
   //

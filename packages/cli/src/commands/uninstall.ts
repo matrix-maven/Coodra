@@ -21,6 +21,8 @@ import { removeInstructionBlock } from '../lib/init/instruction-files.js';
 import { readMachineManifest } from '../lib/machine-store/manifest.js';
 import { openLocalDb } from '../lib/open-local-db.js';
 import { SERVICES } from '../lib/services.js';
+import { readHomeEnvKey } from '../lib/telemetry-env.js';
+import { applyHarnessTelemetry, harnessConfigPaths } from '../lib/telemetry-harness-config.js';
 import { hintLine, pc } from '../ui/index.js';
 
 /**
@@ -438,6 +440,21 @@ async function removeGlobalNativePlugins(args: {
       action: 'failed',
       notes: err instanceof Error ? err.message : String(err),
     });
+  }
+
+  // COOD-124: remove only the telemetry exporter settings Coodra wrote; later user edits and other exporters stay.
+  const port = Number(readHomeEnvKey(args.homePath, 'MCP_SERVER_PORT') ?? '3100');
+  for (const o of applyHarnessTelemetry(
+    'unconfigure',
+    ['claude_code', 'codex'],
+    harnessConfigPaths(args.userHome, args.homePath),
+    Number.isInteger(port) && port > 0 && port < 65536 ? port : 3100,
+    args.dryRun,
+  )) {
+    // Same vocabulary as the other reversal steps: nothing to undo is `unchanged` (keeps re-runs idempotent).
+    const action =
+      o.action === 'removed' ? 'merged' : o.action === 'absent' || o.action === 'unchanged' ? 'unchanged' : o.action;
+    args.steps.push({ step: `telemetry:${o.harness}`, action, notes: o.notes });
   }
 
   try {

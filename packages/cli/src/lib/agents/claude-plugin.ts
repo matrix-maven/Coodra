@@ -220,6 +220,26 @@ export async function probeClaudePlugin(
   return { enabled, marketplace, manifest, mcp, hooks, skills, paths };
 }
 
+/**
+ * COOD-131: whether the plugin version Claude Code actually loads (per `installed_plugins.json`) forwards the
+ * tool-result fields checkpoint evidence needs. `null` when no installed Coodra plugin record is found.
+ */
+export async function installedClaudeHooksForwardResults(userHome: string): Promise<boolean | null> {
+  try {
+    const records = JSON.parse(
+      await readFile(join(userHome, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'),
+    ) as {
+      plugins?: Record<string, Array<{ installPath?: string }>>;
+    };
+    const installPath = records.plugins?.[CLAUDE_PLUGIN_KEY]?.[0]?.installPath;
+    if (typeof installPath !== 'string') return null;
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    return await fileContains(join(installPath, 'hooks', 'hooks.json'), '${tool_response.filePath}');
+  } catch {
+    return null;
+  }
+}
+
 export async function installClaudePlugin(
   ctx: AgentContext,
   cliRunner: ClaudeCliRunner = defaultClaudeCliRunner,
@@ -554,13 +574,42 @@ function marketplaceManifest(): string {
   )}\n`;
 }
 
+/**
+ * COOD-131: an earlier Coodra release's generated `hooks.json` (every hook a `lifecycle_event` call to Coodra's
+ * own MCP server) is refreshed on a normal add/upgrade without `--force`. Earlier templates dropped
+ * `tool_response`, so keeping them silently disabled checkpoint requests. A hooks file with any other hook
+ * (a genuine local customisation) still requires `--force`.
+ */
+function isPriorCoodraHooks(path: string, existing: string): boolean {
+  if (basename(path) !== 'hooks.json') return false;
+  try {
+    const parsed = JSON.parse(existing) as {
+      hooks?: Record<string, Array<{ hooks?: Array<Record<string, unknown>> }>>;
+    };
+    const groups = Object.values(parsed.hooks ?? {}).flat();
+    const hooks = groups.flatMap((g) => g.hooks ?? []);
+    return (
+      hooks.length > 0 &&
+      hooks.every(
+        (h) =>
+          h.type === 'mcp_tool' &&
+          h.tool === 'lifecycle_event' &&
+          typeof h.server === 'string' &&
+          h.server.startsWith(`plugin:${CLAUDE_PLUGIN_NAME}:`),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function writeGenerated(path: string, content: string, force: boolean, dryRun: boolean): Promise<WriteOutcome> {
   try {
     const existing = await readFile(path, 'utf8');
     if (existing === content) {
       return { path, action: 'unchanged', notes: 'already matches Coodra Claude Code plugin baseline' };
     }
-    if (!force) {
+    if (!force && !isPriorCoodraHooks(path, existing)) {
       return { path, action: 'unchanged', notes: 'exists with local changes; pass --force to overwrite' };
     }
     if (!dryRun) {
@@ -654,7 +703,9 @@ function pluginManifest(): string {
 // mcpEntry()/graphifyEntry() below). Negative lookahead is standard JS
 // RegExp syntax; Claude Code's matcher docs don't name an engine, but
 // nothing suggests a non-JS regex flavor for a Node-based product.
-const TOOL_MATCHER = 'Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!coodra__|graphify__).*' as const;
+// Native plugin servers add plugin_coodra_ to the MCP server segment (observed on 2.1.330).
+const TOOL_MATCHER =
+  'Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!(?:plugin_coodra_)?(?:coodra|graphify)__).*' as const;
 
 function hooksConfig(): unknown {
   const lifecycleHook = mcpLifecycleHook(10);
@@ -727,6 +778,12 @@ function mcpLifecycleHook(timeout: number): unknown {
         last_assistant_message: placeholder('last_assistant_message'),
         trigger: placeholder('trigger'),
         tool_error: placeholder('tool_error'),
+        // Success proof for checkpoint coverage (observed live, Claude Code 2.1.330). Only the two scalar fields
+        // the adapter needs; never the full response (Edit's structuredPatch carries file content).
+        tool_response: {
+          type: placeholder('tool_response.type'),
+          filePath: placeholder('tool_response.filePath'),
+        },
         error_type: placeholder('error_type'),
         error_message: placeholder('error_message'),
         tool_input: {

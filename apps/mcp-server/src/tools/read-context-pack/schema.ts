@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
+import { decisionProvenanceViewSchema } from '../../lib/decision-provenance.js';
 
 /**
  * Input + output schemas for `coodra__read_context_pack` (M05 §5.2).
@@ -43,6 +45,7 @@ export const readContextPackInputSchema = z
 
 const decisionRowSchema = z
   .object({
+    provenance: decisionProvenanceViewSchema.optional(),
     id: z.string().min(1),
     description: z.string(),
     rationale: z.string(),
@@ -74,6 +77,10 @@ const foundBranch = z
         affectedFiles: z.array(z.string()).optional(),
         testStatus: z.enum(['pass', 'fail', 'skip', 'unknown']).optional(),
         openTodos: z.array(z.string()).optional(),
+        checkpoint: z
+          .object({ snapshotId: z.string(), evidenceDigest: z.string(), author: checkpointAuthorSchema.optional() })
+          .strict()
+          .optional(),
       })
       .strict()
       .nullable(),

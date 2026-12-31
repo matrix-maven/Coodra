@@ -1,0 +1,222 @@
+{
+  "date": "2026-11-24",
+  "issue": "COOD-131",
+  "host": "Claude Code 2.1.330",
+  "model": "claude-sonnet-5-5",
+  "scope": "Local solo SQLite, synthetic isolated project; main agent, not delegated child. Raw transcripts remain scratch-only.",
+  "cases": [
+    {
+      "case": "baseline",
+      "sessionId": "0d5bdb1d-8ed0-43ab-8f58-fb55ea6baca0",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_86614624-71a7-4a17-a4b2-9db378261d1b",
+          "status": "covered",
+          "context_pack_id": "cp_e00cdd9a-e279-44cc-b1f3-b5f02dcee747",
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_ca9cd211-7c7e-4d1d-8786-06bbea4dc3f5",
+          "status": "covered",
+          "context_pack_id": "cp_adcf80a1-26e3-42d1-896b-9d9c1c809a18",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "later-work",
+      "sessionId": "0d5bdb1d-8ed0-43ab-8f58-fb55ea6baca0",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_86614624-71a7-4a17-a4b2-9db378261d1b",
+          "status": "covered",
+          "context_pack_id": "cp_e00cdd9a-e279-44cc-b1f3-b5f02dcee747",
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_ca9cd211-7c7e-4d1d-8786-06bbea4dc3f5",
+          "status": "covered",
+          "context_pack_id": "cp_adcf80a1-26e3-42d1-896b-9d9c1c809a18",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "no-new-work",
+      "sessionId": "0d5bdb1d-8ed0-43ab-8f58-fb55ea6baca0",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_86614624-71a7-4a17-a4b2-9db378261d1b",
+          "status": "covered",
+          "context_pack_id": "cp_e00cdd9a-e279-44cc-b1f3-b5f02dcee747",
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_ca9cd211-7c7e-4d1d-8786-06bbea4dc3f5",
+          "status": "covered",
+          "context_pack_id": "cp_adcf80a1-26e3-42d1-896b-9d9c1c809a18",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "privacy",
+      "sessionId": "904af3b4-3858-426e-a147-528a616f63b0",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_ffae5aae-cc9b-48f1-8e54-99e7b3d14dd4",
+          "status": "covered",
+          "context_pack_id": "cp_5e70df7a-f80a-4a98-9797-929697cd450f",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "temporary-save-failure",
+      "sessionId": "403df653-77c1-42dd-8ea5-48d6394751e5",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_16eeffb4-3ca8-421b-a51e-e0aededbda98",
+          "status": "covered",
+          "context_pack_id": "cp_9dd81444-1707-473d-81a5-1b83a24ffbeb",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "recover-after-persist",
+      "sessionId": "48996de3-e8e7-45b9-a85f-8e7ec6e0a162",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_3cd2082f-0caf-479a-b9bf-1f24bc5f1a7a",
+          "status": "covered",
+          "context_pack_id": "cp_f753b474-24b6-489d-b1e9-51dff4e9fc3b",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "late-evidence-held",
+      "sessionId": "527e9691-def7-4e06-b0ac-efa0ad386ece",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_0145d1de-0f26-40b2-9b0f-46fc940b7c67",
+          "status": "covered",
+          "context_pack_id": "cp_082296a7-1fcb-472a-82c9-ac1ae2c0640c",
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_181e7aa2-2853-447b-a81d-073c136b156b",
+          "status": "covered",
+          "context_pack_id": "cp_2e594c0c-dac4-4111-afde-11db700d4a53",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "late-evidence-released",
+      "sessionId": "527e9691-def7-4e06-b0ac-efa0ad386ece",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_0145d1de-0f26-40b2-9b0f-46fc940b7c67",
+          "status": "covered",
+          "context_pack_id": "cp_082296a7-1fcb-472a-82c9-ac1ae2c0640c",
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_181e7aa2-2853-447b-a81d-073c136b156b",
+          "status": "covered",
+          "context_pack_id": "cp_2e594c0c-dac4-4111-afde-11db700d4a53",
+          "attempts": 1
+        }
+      ]
+    },
+    {
+      "case": "after-auto-recovery",
+      "sessionId": "1687e6ab-4caa-48cb-9780-8a42d191e31b",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_873cf32f-1422-406a-810e-1c5ddbb7a672",
+          "status": "issued",
+          "context_pack_id": null,
+          "attempts": 0
+        },
+        {
+          "id": "ckpt_3211faa3-c13f-495b-a6f1-9f3277e64f8d",
+          "status": "issued",
+          "context_pack_id": null,
+          "attempts": 0
+        },
+        {
+          "id": "ckpt_0e53b5f6-5ca7-4fac-b729-c976c74034d9",
+          "status": "issued",
+          "context_pack_id": null,
+          "attempts": 0
+        },
+        {
+          "id": "ckpt_64ad8553-6de4-4f7c-859b-731326646683",
+          "status": "issued",
+          "context_pack_id": null,
+          "attempts": 0
+        },
+        {
+          "id": "ckpt_dfe8d1c8-2118-47bb-836a-40eea1ffd154",
+          "status": "issued",
+          "context_pack_id": null,
+          "attempts": 1
+        },
+        {
+          "id": "ckpt_fbb3affd-18b4-4556-89ad-a4b841b0dadc",
+          "status": "covered",
+          "context_pack_id": "cp_194d7942-f03b-4183-ac4c-9eb82d161f3e",
+          "attempts": 0
+        }
+      ]
+    },
+    {
+      "case": "native-plugin-fixed",
+      "sessionId": "1e30473a-55ad-46c4-bb19-f504c4c838ab",
+      "exitCode": 0,
+      "snapshotsAtFinalReadback": [
+        {
+          "id": "ckpt_e25425f4-295d-463c-8c9a-85804720c5db",
+          "status": "covered",
+          "context_pack_id": "cp_829ae662-16e1-4f22-8944-94d9963de870",
+          "attempts": 1
+        }
+      ]
+    }
+  ],
+  "checks": {
+    "mcpUnit": 374,
+    "mcpIntegration": 441,
+    "cliAgentsUnit": 82,
+    "typechecks": "MCP and CLI passed",
+    "builds": "MCP and CLI passed"
+  },
+  "limits": [
+    "Natural provider context-limit recovery not verified",
+    "Automatic compaction stress case required termination of its owned process; subsequent resume covered 18 events",
+    "TUI checkpoint independently read back; native session 1e4d1420-8cdb-4ed4-9f44-65d3b785897e",
+    "Initial four synthetic pack mirrors used default user mirror root; exact fixture files verified and relocated; subsequent runs explicitly set COODRA_CONTEXT_PACKS_ROOT",
+    "Single-fixture deterministic comparison is counterfactual, not a persisted fallback or calibrated quality baseline",
+    "No deployment, push, real-user plugin upgrade, Postgres/team, Codex or delegation parity"
+  ],
+  "selfCaptureRegression": {
+    "sessionId": "1e30473a-55ad-46c4-bb19-f504c4c838ab",
+    "scopedOwnNativeEvents": 0,
+    "sourceWriteEvents": 2,
+    "snapshot": "ckpt_e25425f4-295d-463c-8c9a-85804720c5db",
+    "pack": "cp_829ae662-16e1-4f22-8944-94d9963de870",
+    "covered": true
+  }
+}

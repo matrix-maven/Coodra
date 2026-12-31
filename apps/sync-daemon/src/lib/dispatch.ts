@@ -1,7 +1,7 @@
 import type { OutboxDispatchHandler, OutboxDispatchOutcome, OutboxJob, SyncLookup } from '@coodra/cli/lib/outbox';
 import { type PostgresHandle, postgresSchema, type SqliteHandle, sqliteSchema } from '@coodra/db';
 import { createLogger, type Logger } from '@coodra/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 /**
  * `apps/sync-daemon/src/lib/dispatch` — Module 04a S3.
@@ -130,6 +130,9 @@ const SYNC_TABLES = [
   // ON CONFLICT DO UPDATE.
   'wikis',
   'wiki_pages',
+  // COOD-133 — server-issued checkpoint snapshots. Mutable (issued -> covered/bypassed, request count), pushed
+  // by id with a guarded upsert that never regresses a covered or bypassed snapshot.
+  'checkpoint_snapshots',
   // COOD-98/99 — utilization rollups, so /memory is a team view rather
   // than one laptop's. Rollups only: raw memory_access_events is
   // per-access, per-item, hot-path telemetry with no measured volume
@@ -265,6 +268,8 @@ async function syncOne(args: SyncOneArgs): Promise<boolean> {
       return syncWikis(args);
     case 'wiki_pages':
       return syncWikiPages(args);
+    case 'checkpoint_snapshots':
+      return syncCheckpointSnapshots(args);
   }
 }
 
@@ -816,8 +821,72 @@ async function syncContextPacks({ localDb, cloudDb, lookup, log, jobId }: SyncOn
       meta: row.meta,
       createdByUserId: row.createdByUserId,
     })
-    .onConflictDoNothing({ target: postgresSchema.contextPacks.id });
+    // COOD-133: a local bridge_auto pack can be upgraded in place to an agent-authored recap (possibly citing a
+    // checkpoint). Only then is the cloud copy overwritten; any other existing cloud row is left as is.
+    .onConflictDoUpdate({
+      target: postgresSchema.contextPacks.id,
+      set: {
+        title: row.title,
+        content: row.content,
+        contentExcerpt: row.contentExcerpt,
+        source: row.source,
+        meta: row.meta,
+      },
+      where: sql`${postgresSchema.contextPacks.source} = 'bridge_auto' AND ${row.source} <> 'bridge_auto'`,
+    });
   log.debug({ event: 'sync_context_packs_pushed', jobId, packId: row.id }, 'context_packs row synced');
+  return true;
+}
+
+/**
+ * COOD-133 — push a local checkpoint snapshot. The cloud row follows the local one except that a terminal
+ * status (covered / bypassed) is never overwritten by a stale `issued` push arriving late or out of order.
+ * A covered snapshot's Context Pack is pushed first so the cloud citation resolves.
+ */
+async function syncCheckpointSnapshots({ localDb, cloudDb, lookup, log, jobId }: SyncOneArgs): Promise<boolean> {
+  if (lookup.kind !== 'id') return false;
+  const lt = sqliteSchema.checkpointSnapshots;
+  const row = (await localDb.db.select().from(lt).where(eq(lt.id, lookup.value)).limit(1))[0];
+  if (!row) return false;
+  const outcome = await ensureRunAndProjectInCloud(localDb, cloudDb, row.sourceRunId);
+  if (outcome === 'local_only') return true;
+  if (row.contextPackId !== null) {
+    const packPushed = await syncContextPacks({
+      localDb,
+      cloudDb,
+      lookup: { kind: 'id', value: row.contextPackId },
+      log,
+      jobId,
+      table: 'context_packs',
+    });
+    if (!packPushed) return false;
+  }
+  const pt = postgresSchema.checkpointSnapshots;
+  const values = {
+    id: row.id,
+    orgId: row.orgId,
+    projectId: row.projectId,
+    sourceRunId: row.sourceRunId,
+    predecessorId: row.predecessorId,
+    evidenceJson: row.evidenceJson,
+    evidenceDigest: row.evidenceDigest,
+    omissionsJson: row.omissionsJson,
+    status: row.status,
+    attempts: row.attempts,
+    attemptId: row.attemptId,
+    lastRequestAt: row.lastRequestAt,
+    contextPackId: row.contextPackId,
+    packContentDigest: row.packContentDigest,
+    authorRunId: row.authorRunId,
+    createdAt: row.createdAt,
+    resolvedAt: row.resolvedAt,
+  };
+  const { id: _id, createdAt: _created, ...mutable } = values;
+  await cloudDb.db
+    .insert(pt)
+    .values(values)
+    .onConflictDoUpdate({ target: pt.id, set: mutable, where: sql`${pt.status} = 'issued'` });
+  log.debug({ event: 'sync_checkpoint_snapshot_pushed', jobId, snapshotId: row.id, status: row.status }, 'pushed');
   return true;
 }
 

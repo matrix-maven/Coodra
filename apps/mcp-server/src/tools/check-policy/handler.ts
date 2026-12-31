@@ -80,6 +80,8 @@ const EVALUATOR_FAIL_OPEN_REASON = 'policy_check_unavailable';
 
 export interface CheckPolicyHandlerDeps {
   readonly db: DbHandle;
+  /** Native capture gate supplies safe audit content without changing policy evaluation. */
+  readonly auditInput?: { readonly value: unknown };
   /**
    * COOD-61. When provided, kill switches (`coodra pause`) are consulted
    * BEFORE rule evaluation — a hard-mode match denies outright and the
@@ -108,7 +110,7 @@ async function resolveProjectId(db: DbHandle, projectSlug: string): Promise<stri
   return rows[0]?.id ?? null;
 }
 
-function truncateToolInputSnapshot(toolInput: Record<string, unknown>): string {
+function truncateToolInputSnapshot(toolInput: unknown): string {
   let raw: string;
   try {
     raw = JSON.stringify(toolInput);
@@ -237,7 +239,9 @@ export function createCheckPolicyHandler(deps: CheckPolicyHandlerDeps) {
     // so a DBA reading policy_decisions can understand WHY without
     // joining policy_rules.
     const auditReason = ruleReason ?? reason;
-    const toolInputSnapshot = truncateToolInputSnapshot(input.toolInput);
+    const toolInputSnapshot = truncateToolInputSnapshot(
+      deps.auditInput === undefined ? input.toolInput : deps.auditInput.value,
+    );
 
     // Module 03.1: durable enqueue. The handler returns BEFORE the
     // destination INSERT fires; the OutboxWorker drains

@@ -427,7 +427,8 @@ describe('coodra uninstall integration', () => {
     // they report 'merged' each run — that's correct: uninstall is a
     // tear-down, and issuing an idempotent stop twice is harmless.
     for (const s of payload.steps) {
-      if (s.step.startsWith('daemon:')) {
+      // An `:orphan` step appears only when something else on this machine holds a service port; it is left alone.
+      if (s.step.startsWith('daemon:') && !s.step.endsWith(':orphan')) {
         expect(s.action).toBe('merged');
         continue;
       }

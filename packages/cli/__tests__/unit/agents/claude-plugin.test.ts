@@ -7,6 +7,7 @@ import {
   type ClaudeCliRunner,
   claudePluginPaths,
   installClaudePlugin,
+  installedClaudeHooksForwardResults,
   probeClaudePlugin,
   removeClaudePlugin,
 } from '../../../src/lib/agents/claude-plugin.js';
@@ -176,8 +177,24 @@ describe('Claude Code native plugin installer', () => {
     // mcp__* set, EXCLUDING Coodra's own two managed servers — calling
     // Coodra's own tools must never trigger a self-policing round-trip.
     for (const event of ['PreToolUse', 'PostToolUse', 'PermissionRequest']) {
-      const matcherJson = JSON.stringify((hooksJson.hooks as Record<string, unknown>)[event]);
-      expect(matcherJson).toContain('Write|Edit|MultiEdit|NotebookEdit|Bash|mcp__(?!coodra__|graphify__).*');
+      const entries = hooksJson.hooks[event] as { matcher: string }[];
+      const matcher = new RegExp(`^(?:${entries[0]?.matcher})$`);
+      for (const own of [
+        'mcp__coodra__checkpoint_snapshot',
+        'mcp__graphify__query_graph',
+        'mcp__plugin_coodra_coodra__save_context_pack',
+        'mcp__plugin_coodra_graphify__query_graph',
+      ])
+        expect(matcher.test(own), `${event}: ${own}`).toBe(false);
+      for (const other of [
+        'Write',
+        'Edit',
+        'Bash',
+        'mcp__jira__create_issue',
+        'mcp__plugin_other_coodra__write',
+        'mcp__plugin_coodra_other__write',
+      ])
+        expect(matcher.test(other), `${event}: ${other}`).toBe(true);
     }
     expect(JSON.stringify(hooksJson.hooks.ConfigChange)).toContain('project_settings');
     // New placeholder fields threaded through mcpLifecycleHook's rawPayload.
@@ -187,6 +204,11 @@ describe('Claude Code native plugin installer', () => {
     expect(hooks).toContain('"last_assistant_message"');
     expect(hooks).toContain('"trigger"');
     expect(hooks).toContain('"tool_error"');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    expect(hooks).toContain('${tool_response.type}');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+    expect(hooks).toContain('${tool_response.filePath}');
+    expect(hooks).not.toContain('structuredPatch');
     expect(hooks).toContain('"error_type"');
     expect(hooks).toContain('"error_message"');
 
@@ -466,6 +488,66 @@ describe('Claude Code native plugin installer', () => {
           o.notes?.includes("'claude plugin uninstall' + 'claude plugin marketplace remove'"),
         ),
       ).toBe(true);
+    });
+  });
+
+  describe('COOD-131 upgrade refreshes earlier Coodra hooks', () => {
+    // Shape of the 0.5.14 template: Coodra lifecycle hooks only, no tool_response forwarding.
+    const priorHooks = {
+      hooks: {
+        PostToolUse: [
+          {
+            matcher: 'Write|Edit',
+            hooks: [
+              {
+                type: 'mcp_tool',
+                server: 'plugin:coodra:coodra',
+                tool: 'lifecycle_event',
+                // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+                input: { agentType: 'claude_code', rawPayload: { hook_event_name: '${hook_event_name}' } },
+                timeout: 10,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    it('replaces an earlier Coodra-generated hooks.json without --force', async () => {
+      const paths = claudePluginPaths(userHome, coodraHome);
+      await mkdir(dirname(paths.hooksPath), { recursive: true });
+      await writeFile(paths.hooksPath, JSON.stringify(priorHooks), 'utf8');
+      await installClaudePlugin(ctx(), noCliRunner());
+      const hooks = await readFile(paths.hooksPath, 'utf8');
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude Code hook placeholder
+      expect(hooks).toContain('${tool_response.filePath}');
+    });
+
+    it('reports whether the plugin version Claude Code loads forwards tool results', async () => {
+      expect(await installedClaudeHooksForwardResults(userHome)).toBeNull();
+      const installPath = join(userHome, 'cache', 'coodra', '0.5.14');
+      await mkdir(join(installPath, 'hooks'), { recursive: true });
+      await writeFile(join(installPath, 'hooks', 'hooks.json'), JSON.stringify(priorHooks), 'utf8');
+      await mkdir(join(userHome, '.claude', 'plugins'), { recursive: true });
+      await writeFile(
+        join(userHome, '.claude', 'plugins', 'installed_plugins.json'),
+        JSON.stringify({ plugins: { 'coodra@coodra': [{ installPath }] } }),
+      );
+      expect(await installedClaudeHooksForwardResults(userHome)).toBe(false);
+      const paths = claudePluginPaths(userHome, coodraHome);
+      await installClaudePlugin(ctx(), noCliRunner());
+      await writeFile(join(installPath, 'hooks', 'hooks.json'), await readFile(paths.cacheHooksPath, 'utf8'), 'utf8');
+      expect(await installedClaudeHooksForwardResults(userHome)).toBe(true);
+    });
+
+    it('keeps a hooks.json with a user hook unless --force', async () => {
+      const paths = claudePluginPaths(userHome, coodraHome);
+      const custom = structuredClone(priorHooks) as typeof priorHooks;
+      (custom.hooks.PostToolUse[0]?.hooks as unknown[]).push({ type: 'command', command: 'echo mine' });
+      await mkdir(dirname(paths.hooksPath), { recursive: true });
+      await writeFile(paths.hooksPath, JSON.stringify(custom), 'utf8');
+      await installClaudePlugin(ctx(), noCliRunner());
+      expect(await readFile(paths.hooksPath, 'utf8')).toBe(JSON.stringify(custom));
     });
   });
 

@@ -2,6 +2,14 @@ export {
   type InsertAuditEventArgs,
   insertAuditEvent,
 } from './audit-events.js';
+export {
+  type AuthoringWindowUsage,
+  type CheckpointAuthorView,
+  type CheckpointSnapshotView,
+  type EvidenceState,
+  type RunCheckpointDiagnostics,
+  readRunCheckpointDiagnostics,
+} from './checkpoint-diagnostics.js';
 export { buildClaudeNativePermissionsProjection } from './claude-permissions.js';
 export {
   type CreateDbOptions,
@@ -37,14 +45,19 @@ export {
   upsertControls,
 } from './control-catalog.js';
 export {
+  attachNativeTelemetryBySession,
+  attachNativeTelemetryToRun,
   type CloseRunArgs,
   closeRun,
   type InsertMemoryAccessEventRow,
+  type InsertNativeTelemetryEventRow,
   type InsertRunEventRow,
   type InsertRunRow,
   insertMemoryAccessEvent,
+  insertNativeTelemetryEvent,
   insertRun,
   insertRunEvent,
+  resolveNativeSessionRun,
 } from './destinations.js';
 export { type EnsureDefaultPolicyResult, ensureDefaultPolicy } from './ensure-default-policy.js';
 export { ensureGlobalProject, GLOBAL_PROJECT_ID, GLOBAL_PROJECT_SLUG } from './ensure-global-project.js';

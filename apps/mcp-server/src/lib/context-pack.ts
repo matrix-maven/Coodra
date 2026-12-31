@@ -12,6 +12,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { ContextPackStore } from '../framework/tool-context.js';
+import type { CheckpointAuthor } from './checkpoint-author.js';
 import { createMcpLogger } from './logger.js';
 
 /**
@@ -88,6 +89,12 @@ export interface ContextPackMeta {
   readonly testStatus?: 'pass' | 'fail' | 'skip' | 'unknown';
   readonly openTodos?: ReadonlyArray<string>;
   readonly workPackSlug?: string;
+  /** COOD-104 — server-issued checkpoint snapshot this pack claims to cover. */
+  readonly checkpoint?: {
+    readonly snapshotId: string;
+    readonly evidenceDigest: string;
+    readonly author?: CheckpointAuthor;
+  };
 }
 
 export type ContextPackSource = 'agent' | 'bridge_auto';
@@ -748,7 +755,8 @@ export function createContextPackStore(deps: CreateContextPackStoreDeps): Contex
       // than duplicating it.
       const exactMatch = existingRows.find((row) => row.title === input.title && row.content === input.content);
       if (exactMatch) {
-        const incomingWorkPackId = writeOptions.workPackId ?? null;
+        const incomingWorkPackId =
+          writeOptions.meta?.checkpoint === undefined ? (writeOptions.workPackId ?? null) : null;
         if ((exactMatch.workPackId ?? null) === null && incomingWorkPackId !== null) {
           await linkExistingContextPackToWorkPack(deps.db, exactMatch.id, incomingWorkPackId);
         }
@@ -799,6 +807,27 @@ export function createContextPackStore(deps: CreateContextPackStoreDeps): Contex
         );
         if (effectiveWorkPackId !== null) {
           await touchWorkPackActivity(deps.db, effectiveWorkPackId, mostRecent.id, now);
+        }
+        // COOD-133: the in-place upgrade changes content and meta (possibly a checkpoint citation), so the
+        // cloud copy must be re-pushed. A distinct job id per upgrade keeps it from collapsing into the original
+        // insert's job; the dispatcher only overwrites a cloud row that is still bridge_auto.
+        if (process.env.COODRA_MODE === 'team') {
+          try {
+            await scheduleDurableWrite(deps.db, {
+              id: `cp_upgrade_sync:${mostRecent.id}:${now.getTime()}`,
+              queue: 'sync_to_cloud',
+              payload: { v: 1 as const, table: 'context_packs', lookup: { kind: 'id', value: mostRecent.id } },
+            });
+          } catch (err) {
+            log.warn(
+              {
+                event: 'context_pack_upgrade_sync_enqueue_failed',
+                contextPackId: mostRecent.id,
+                err: err instanceof Error ? err.message : String(err),
+              },
+              'sync_to_cloud enqueue threw after bridge_auto upgrade — cloud keeps the fallback content until next save',
+            );
+          }
         }
         // Re-write the FS materialisation too — non-fatal if it fails.
         let filePath: string | null = null;

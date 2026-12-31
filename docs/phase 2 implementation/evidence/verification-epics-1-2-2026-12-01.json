@@ -1,0 +1,278 @@
+{
+  "date": "2026-12-01",
+  "head": "d10dd120212090b198b6cbc8c86fe6bfaae70a13",
+  "scratchLogs": "/private/tmp/cood-104-verification-dec01",
+  "suites": [
+    {
+      "package": "shared",
+      "suite": "unit",
+      "passed": 469,
+      "typecheck": "passed"
+    },
+    {
+      "package": "db",
+      "suite": "unit",
+      "passed": 178,
+      "typecheck": "passed"
+    },
+    {
+      "package": "lifecycle",
+      "suite": "unit",
+      "passed": 65,
+      "typecheck": "passed"
+    },
+    {
+      "package": "cli",
+      "suite": "unit",
+      "passed": 683,
+      "typecheck": "passed"
+    },
+    {
+      "package": "mcp-server",
+      "suite": "unit",
+      "passed": 377,
+      "typecheck": "passed"
+    },
+    {
+      "package": "web-v2",
+      "suite": "unit",
+      "passed": 93,
+      "typecheck": "passed"
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "unit",
+      "passed": 16,
+      "typecheck": "passed"
+    },
+    {
+      "package": "mcp-server",
+      "suite": "integration",
+      "passed": 457
+    },
+    {
+      "package": "db",
+      "suite": "integration",
+      "passed": 97
+    },
+    {
+      "package": "sync-daemon",
+      "suite": "integration",
+      "passed": 18
+    }
+  ],
+  "scriptedClaudeContextRecovery": [
+    {
+      "case": "context-request",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "frozenBeforeSummaryWithoutRetrySpent": true,
+        "restoredNoteReachedNextMainRequest": true,
+        "ignoredRequestsBoundedlyBypassed": true
+      },
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error."
+    },
+    {
+      "case": "context-off",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "nativeRecoveryCompleted": true,
+        "offDidNotRequestOrFreeze": true
+      },
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error."
+    },
+    {
+      "case": "context-block",
+      "passed": true,
+      "checks": {
+        "completedWithinBound": true,
+        "seededDecisionWithoutPack": true,
+        "injectedErrorReachedNativeAutoPreCompact": true,
+        "noFalseCoverage": true,
+        "oldNudgeNotMarked": true,
+        "blockingControlFailedRequest": true
+      },
+      "scope": "Injected API error and scripted responses; native host execution, no model inference or natural provider error."
+    }
+  ],
+  "live": [
+    {
+      "script": "cood-134-hqt_558g",
+      "checks": {
+        "codex exit 0": true,
+        "codex wrote notes.txt through apply_patch": true,
+        "one Codex Run captured through the hooks": true,
+        "a checkpoint was covered": true,
+        "covered evidence includes a succeeded apply_patch": true,
+        "cited pack carries the checkpoint manifest": true,
+        "Codex made the checkpoint MCP calls": true,
+        "real ~/.codex config.toml and hooks.json unchanged": true,
+        "SessionEnd finalized the Run (detached worker)": true,
+        "Codex reported no hook timeout clamp": true
+      },
+      "status": "passed"
+    },
+    {
+      "script": "cood-124-15kih4nd",
+      "checks": {
+        "repo-a exit 0": false,
+        "repo-a events received": true,
+        "repo-a attributed to live-repo-a only": true,
+        "repo-b exit 0": false,
+        "repo-b events received": true,
+        "repo-b attributed to live-repo-b only": true,
+        "repo-unregistered exit 0": false,
+        "repo-unregistered events received": true,
+        "repo-unregistered attributed to None only": true,
+        "receiver down: session still exits 0": false,
+        "no content attributes stored": true,
+        "codex exit 0": true,
+        "codex events received, unattributed": true
+      },
+      "status": "Claude model sessions blocked by expired OAuth token; see individual checks"
+    },
+    {
+      "script": "cood-117-hjw62469",
+      "checks": {
+        "covered: a covered snapshot with its pack": false,
+        "covered: at least one Stop request recorded": false,
+        "covered: authoring-window telemetry observed with tokens": false,
+        "bypass: explicit bypass after 2 requests, evidence still uncovered": false,
+        "recovery: covered by a different Run": false,
+        "recovery: authoring usage read from the recovering session": false
+      },
+      "status": "Claude model sessions blocked by expired OAuth token; see individual checks"
+    },
+    {
+      "script": "cood-132-9edu_83x",
+      "checks": {
+        "task-switch: each Write keeps the binding accepted at its receipt (A, B, A)": false,
+        "task-switch: a covered checkpoint exists": false,
+        "task-switch: pack links exactly the frozen source tasks (A and B)": false,
+        "delegated: checkpoint covered": false,
+        "delegated: subagent lifecycle observed by hooks": false,
+        "delegated: checkpoint MCP calls ran in a child agent (telemetry agent_id), none in the main agent": false,
+        "delegated: save_context_pack called inside the Agent tool (transcript)": false
+      },
+      "status": "Claude model sessions blocked by expired OAuth token; see individual checks"
+    },
+    {
+      "script": "cood-133-t7fumjh5",
+      "checks": {
+        "local: a covered checkpoint exists": false,
+        "local: sync jobs were enqueued in team mode": true,
+        "sync: queue drained with no dead letters": false,
+        "cloud: snapshots match local id/status/digest": true,
+        "cloud: cited pack carries the same checkpoint manifest": false
+      },
+      "status": "Claude model sessions blocked by expired OAuth token; see individual checks"
+    }
+  ],
+  "boundaryProbes": {
+    "bounded-budget-probe": {
+      "plans": [
+        {
+          "action": "request",
+          "attempt": 1,
+          "meaningfulInSnapshot": 0
+        },
+        {
+          "action": "request",
+          "attempt": 2,
+          "meaningfulInSnapshot": 0
+        },
+        {
+          "action": "bypass",
+          "meaningfulInSnapshot": 0
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        },
+        {
+          "action": "none",
+          "why": "bypassed"
+        }
+      ],
+      "afterAnotherMutation": {
+        "action": "none",
+        "why": "bypassed"
+      },
+      "snapshots": [
+        {
+          "status": "bypassed",
+          "attempts": 2
+        },
+        {
+          "status": "bypassed",
+          "attempts": 0
+        },
+        {
+          "status": "bypassed",
+          "attempts": 0
+        },
+        {
+          "status": "bypassed",
+          "attempts": 0
+        },
+        {
+          "status": "bypassed",
+          "attempts": 0
+        }
+      ],
+      "uncovered": 202
+    },
+    "manual-bypass-probe": {
+      "explicitBypassSnapshot": "ckpt_aa222d63-059d-4ffc-8a11-8fecab976fea",
+      "nextStop": {
+        "action": "request",
+        "attempt": 1
+      },
+      "rows": [
+        {
+          "id": "ckpt_aa222d63-059d-4ffc-8a11-8fecab976fea",
+          "status": "bypassed",
+          "attempts": 0,
+          "attempt_id": null
+        },
+        {
+          "id": "ckpt_89bcc68c-a006-47f9-820a-046275e525d2",
+          "status": "issued",
+          "attempts": 1,
+          "attempt_id": "ckpt_89bcc68c-a006-47f9-820a-046275e525d2"
+        }
+      ]
+    }
+  },
+  "lint": {
+    "errors": 5,
+    "warnings": 24,
+    "errorsScope": "Formatting in five committed acceptance evidence JSON files"
+  },
+  "cliIntegration": {
+    "passed": 110,
+    "failed": 1,
+    "skipped": 11,
+    "failure": "uninstall Fixture 5: expected merged, received unchanged; reproduced after rebuilding CLI bundle"
+  },
+  "totals": {
+    "passed": 2563,
+    "failed": 1,
+    "skipped": 11
+  }
+}

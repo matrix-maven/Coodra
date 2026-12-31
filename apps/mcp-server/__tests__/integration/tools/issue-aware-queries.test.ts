@@ -17,7 +17,7 @@ import { makeFakeDeps } from '../../helpers/fake-deps.js';
  * (ADR-016). `link_run_to_issue` binds runs to a Jira key; the read-path
  * tools then answer "what touched PROJ-412?":
  *   - query_run_history filters runs by issueRef (case-insensitive).
- *   - query_decisions filters decisions whose run is bound to the issue.
+ *   - query_decisions requires explicit artifact membership, not a mutable Run issue pointer.
  */
 
 interface Harness {
@@ -106,7 +106,7 @@ describe('issue-aware queries — what touched PROJ-412?', () => {
     expect(all.ok && all.runs.length).toBe(3);
   });
 
-  it('query_decisions filters decisions whose run is bound to the issue', async () => {
+  it('query_decisions does not infer legacy Decision membership from the current Run issue', async () => {
     const registry = buildRegistry(h.handle);
     const slug = 'jira-decisions';
     const runA = await mintRun(registry, slug, 'sess_a');
@@ -126,8 +126,9 @@ describe('issue-aware queries — what touched PROJ-412?', () => {
     );
     expect(filtered.ok).toBe(true);
     if (filtered.ok) {
-      expect(filtered.decisions).toHaveLength(1);
-      expect(filtered.decisions[0]?.description).toBe('Chose X for the ticket');
+      expect(filtered.decisions).toHaveLength(0);
+      expect(filtered.associationScope).toBe('explicit_artifact_links');
+      expect(filtered.limitations?.[0]).toContain('Legacy unlinked');
     }
 
     const all = unwrap<QueryDecisionsOutput>(

@@ -126,7 +126,8 @@ describe('doctor binary — integration spawn', () => {
     // 36 = the 39 IDs 1-39 minus 08/11/18 (hooks-bridge-specific checks
     // retired COOD-53, 2026-08-08 — the old HTTP bridge and its port
     // 3101 no longer exist for anything to check).
+    // 37 adds 40 (native-telemetry, COOD-124).
     // Source of truth: packages/cli/src/doctor/registry.ts imports.
-    expect(parsed.checks).toHaveLength(36);
+    expect(parsed.checks).toHaveLength(37);
   }, 30_000);
 });

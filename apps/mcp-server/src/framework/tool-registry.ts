@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { createLogger, runKeySegmentSchema } from '@coodra/shared';
+import { captureValue, createLogger, runKeySegmentSchema } from '@coodra/shared';
 import type { z } from 'zod';
 import { isInstrumentedPullTool } from '../lib/memory-access-recorder.js';
 import { createRunBindingRegistry, type RunBindingRegistry } from '../lib/run-binding.js';
@@ -326,7 +326,12 @@ export class ToolRegistry {
     // global `Date` constructor. See
     // `__tests__/unit/tools/_no-raw-date.test.ts` for enforcement.
     const receivedAt = this.clock();
-    const parsed = tool.inputSchema.safeParse(rawInput);
+    // New reported provenance must not enter policy/audit paths as unredacted metadata.
+    const candidateInput =
+      name === 'record_decision' && typeof rawInput === 'object' && rawInput !== null && 'provenance' in rawInput
+        ? { ...rawInput, provenance: captureValue((rawInput as { provenance: unknown }).provenance, 32768).value }
+        : rawInput;
+    const parsed = tool.inputSchema.safeParse(candidateInput);
     if (!parsed.success) {
       return {
         content: [
@@ -414,6 +419,7 @@ export class ToolRegistry {
     }
 
     const perCall: PerCallContext = {
+      boundRunId: this.runBinding.resolve(sessionId),
       toolName: name,
       sessionId,
       requestId: requestId ?? this.mintRequestId(),
@@ -523,7 +529,8 @@ export class ToolRegistry {
       typeof input === 'object' && input !== null && 'runId' in input
         ? (input as { runId?: unknown }).runId
         : undefined;
-    if (typeof inputRunId === 'string' && inputRunId.length > 0) {
+    // bind_work_pack already writes its redacted, transactional history; do not duplicate raw reasons.
+    if (typeof inputRunId === 'string' && inputRunId.length > 0 && name !== 'bind_work_pack') {
       void this.deps.runRecorder
         .record({
           runId: inputRunId,

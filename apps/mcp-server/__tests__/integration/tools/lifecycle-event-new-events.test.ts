@@ -157,18 +157,11 @@ describe('lifecycle_event — PreCompact one-shot nudge', () => {
     expect(out.decision).toBeUndefined();
   });
 
-  it('blocks the first PreCompact when a decision is recorded but no Context Pack saved, then allows the second', async () => {
+  it('never blocks Claude Code compaction on the old pack-existence rule (COOD-104)', async () => {
     await registry.handleCall('record_decision', { runId, description: 'Chose X', rationale: 'Because Y' }, 'sess_pre');
-
-    const first = await fireHook(registry, h, 'sess_pre', { hook_event_name: 'PreCompact', trigger: 'auto' });
-    expect(first.decision).toBe('block');
-    expect(first.reason).toContain('save_context_pack');
-
-    const run = await readRun(h, runId);
-    expect(run.compactionNudgedAt).not.toBeNull();
-
-    const second = await fireHook(registry, h, 'sess_pre', { hook_event_name: 'PreCompact', trigger: 'auto' });
-    expect(second.decision).toBeUndefined();
+    const out = await fireHook(registry, h, 'sess_pre', { hook_event_name: 'PreCompact', trigger: 'auto' });
+    expect(out.decision).toBeUndefined();
+    expect((await readRun(h, runId)).compactionNudgedAt).toBeNull();
   });
 
   it('does not block when a Context Pack already exists, even with recorded decisions', async () => {

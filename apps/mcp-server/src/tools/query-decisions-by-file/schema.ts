@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decisionProvenanceViewSchema } from '../../lib/decision-provenance.js';
 
 const MAX_LIMIT = 200 as const;
 const DEFAULT_LIMIT = 20 as const;
@@ -21,6 +22,7 @@ export const queryDecisionsByFileInputSchema = z
 
 const decisionForFileSchema = z
   .object({
+    provenance: decisionProvenanceViewSchema.optional(),
     id: z.string().min(1),
     runId: z.string().min(1),
     description: z.string(),

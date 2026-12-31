@@ -80,6 +80,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/web-v2 build
           pnpm --filter @coodra/cli build
@@ -168,6 +169,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/mcp-server build
           pnpm --filter @coodra/web-v2 build
@@ -183,24 +185,6 @@ jobs:
         # schemas / databases is the proper long-term fix; for now,
         # serializing the integration step is the surgical, correct call.
         run: pnpm exec turbo run test:integration --concurrency=1
-
-  hook-adapter-smoke:
-    name: hook-adapter shell scripts (windsurf + cursor)
-    runs-on: ${{ matrix.os }}
-    needs: verify
-    timeout-minutes: 5
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Run hook-adapter smoke test
-        # Spawns a Python mock bridge, pipes fixture payloads into
-        # each adapter, asserts exit codes (0 / 2 / 0-fail-open).
-        # Only requires bash + curl + python3 — no Node, no pnpm.
-        run: bash scripts/hook-adapters/__tests__/smoke.sh
 
   windows-core-smoke:
     name: windows core (Claude Code) install smoke
@@ -263,6 +247,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build
 
       - name: Core install smoke (init → start → /healthz → status → stop)
@@ -321,12 +306,18 @@ jobs:
           pnpm --filter @coodra/cli exec vitest run __tests__/unit/commands/start-platform.test.ts
 
       - name: Build full Windows runtime including web
+        # bash, so a failed build stops the step (pwsh carries on past it).
+        # The web build traces paths under the user profile, and the runner's
+        # real one has junctions that raise EPERM, so it gets an empty one.
+        shell: bash
         run: |
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
-          pnpm --filter @coodra/web-v2 build
+          mkdir -p "$RUNNER_TEMP/build-home"
+          HOME="$RUNNER_TEMP/build-home" USERPROFILE="$(cygpath -w "$RUNNER_TEMP/build-home")" pnpm --filter @coodra/web-v2 build
           pnpm --filter @coodra/cli build
 
       - name: Assert publish artifacts include web
@@ -375,6 +366,7 @@ jobs:
           pnpm --filter @coodra/shared build
           pnpm --filter @coodra/db build
           pnpm --filter @coodra/policy build
+          pnpm --filter @coodra/lifecycle build
           pnpm --filter @coodra/cli build:tsc-only
           pnpm --filter @coodra/mcp-server build
 

@@ -1,5 +1,9 @@
 import { homedir } from 'node:os';
-import { createClaudeCliRunner, probeClaudePlugin } from '../../lib/agents/claude-plugin.js';
+import {
+  createClaudeCliRunner,
+  installedClaudeHooksForwardResults,
+  probeClaudePlugin,
+} from '../../lib/agents/claude-plugin.js';
 import { defaultClaudeSettingsPath } from '../../lib/init/claude-settings-merge.js';
 import type { Check } from '../types.js';
 
@@ -67,6 +71,16 @@ export const claudeHookRegistrationCheck: Check = {
         detail: `native Claude Code plugin (coodra@coodra) is not fully wired at ${settingsPath} — missing: ${missing.join(', ')}.`,
         remediation:
           'Run `coodra agent add claude` (or `coodra agent repair claude`) to (re)install the native Claude Code plugin.',
+      };
+    }
+    // COOD-131: an install from before tool-result forwarding never proves a successful edit, so checkpoint
+    // requests silently never fire. `coodra upgrade` does not re-wire agents.
+    if ((await installedClaudeHooksForwardResults(ctx.env.HOME ?? homedir())) === false) {
+      return {
+        status: 'yellow',
+        detail:
+          'the installed coodra@coodra hooks predate tool-result forwarding, so successful edits cannot be proven and checkpoint requests will not fire.',
+        remediation: 'Run `coodra agent repair claude`, then restart Claude Code.',
       };
     }
     return {

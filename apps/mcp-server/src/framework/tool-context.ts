@@ -130,6 +130,10 @@ export interface ContextPackStore {
  * project/agentType/mode context to populate that table's NOT NULL
  * columns.
  */
+export type RunRecordResult =
+  | { readonly status: 'accepted'; readonly eventId: string }
+  | { readonly status: 'rejected'; readonly eventId: string; readonly reason: 'enqueue_failed' };
+
 export interface RunRecorder {
   record(args: {
     runId: string | null;
@@ -147,7 +151,9 @@ export interface RunRecorder {
     output?: unknown;
     decision?: 'allow' | 'deny' | 'ask';
     reason?: string | null;
-  }): Promise<void>;
+    evidence?: import('@coodra/shared').LifecycleEvidence;
+    // biome-ignore lint/suspicious/noConfusingVoidType: injected legacy recorders return Promise<void>; only real recorder acceptance is evidence
+  }): Promise<RunRecordResult | void>;
 }
 
 /**
@@ -240,6 +246,8 @@ export interface ContextDeps {
 
 /** Per-call fields the registry populates for every invocation. */
 export interface PerCallContext {
+  /** Caller identity learned before this invocation; never a history/source Run argument. */
+  readonly boundRunId?: string | null;
   readonly toolName: string;
   readonly sessionId: string;
   /** Unique id for this tool invocation. Distinct from `sessionId`. */

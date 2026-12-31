@@ -59,6 +59,8 @@ export type SyncTableName =
   // id with ON CONFLICT DO UPDATE; pulled by the team-rows-puller.
   | 'wikis'
   | 'wiki_pages'
+  // COOD-133: server-issued checkpoint snapshots (mutable; guarded upsert on the cloud side).
+  | 'checkpoint_snapshots'
   /**
    * COOD-98/COOD-100 — utilization rollups, so `/memory` is a team view
    * rather than one laptop's.

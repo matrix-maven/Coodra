@@ -53,6 +53,10 @@ export const CodexHookPayloadSchema = z
     agent_type: z.string().optional(),
     agent_id: z.string().optional(),
     trigger: z.string().optional(),
+    // Observed live on Codex 0.171.0-alpha.13.2 (COOD-134): Stop carries both; every event carries permission_mode.
+    stop_hook_active: z.boolean().optional(),
+    last_assistant_message: z.string().nullable().optional(),
+    permission_mode: z.string().optional(),
   })
   .passthrough();
 

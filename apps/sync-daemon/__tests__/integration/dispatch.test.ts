@@ -20,6 +20,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createSyncDispatchHandler } from '../../src/lib/dispatch.js';
+import { cleanCloud } from './_helpers/clean-cloud.js';
 
 /**
  * Module 04a S3 — sync-daemon dispatcher end-to-end against compose
@@ -74,13 +75,7 @@ let cloud: PostgresHandle;
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     // Clean cloud rows between tests so each test starts fresh.
     if (cloud) {
-      // Order matters for FKs.
-      await cloud.raw.unsafe('DELETE FROM run_events');
-      await cloud.raw.unsafe('DELETE FROM policy_decisions');
-      await cloud.raw.unsafe('DELETE FROM decisions');
-      await cloud.raw.unsafe('DELETE FROM context_packs');
-      await cloud.raw.unsafe('DELETE FROM runs');
-      await cloud.raw.unsafe(`DELETE FROM projects WHERE id <> '__global__'`);
+      await cleanCloud(cloud);
     }
   });
 

@@ -1,0 +1,2 @@
+ALTER TABLE "native_telemetry_events" ALTER COLUMN "project_id" DROP NOT NULL;--> statement-breakpoint
+CREATE INDEX "native_telemetry_events_harness_session_idx" ON "native_telemetry_events" USING btree ("harness","session_id");

@@ -97,6 +97,7 @@ export function createRunRecorder(deps: CreateRunRecorderDeps): RunRecorder {
         decision: args.decision ?? null,
         reason: args.reason ?? null,
         idempotencyKind: args.idempotencyKey.kind,
+        ...(args.evidence !== undefined ? { evidence: args.evidence } : {}),
       };
       const resolution: RunIdResolution = { kind: 'pre_resolved', runId: args.runId };
       const queuePayload: RunEventPayloadV1 = {
@@ -114,8 +115,7 @@ export function createRunRecorder(deps: CreateRunRecorderDeps): RunRecorder {
           audit: { queue: 'run_event', payload: queuePayload },
           sync: { table: 'run_events', lookup: { kind: 'id', value: eventId } },
         });
-        kick?.();
-      } catch (err) {
+      } catch {
         log.warn(
           {
             event: 'run_event_enqueue_failed',
@@ -124,11 +124,18 @@ export function createRunRecorder(deps: CreateRunRecorderDeps): RunRecorder {
             toolName: args.toolName,
             phase: args.phase,
             idempotencyKey: args.idempotencyKey.key,
-            err: err instanceof Error ? err.message : String(err),
           },
-          'run_event durable enqueue failed — event lost',
+          'run_event durable enqueue could not be confirmed',
         );
+        return { status: 'rejected', eventId, reason: 'enqueue_failed' };
       }
+      // A worker notification is not durable acceptance and cannot undo it.
+      try {
+        kick?.();
+      } catch {
+        /* the next worker tick drains the durable job */
+      }
+      return { status: 'accepted', eventId };
     },
   };
 }

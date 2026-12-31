@@ -1,5 +1,6 @@
 import { type DbHandle, postgresSchema, sqliteSchema } from '@coodra/db';
 import { and, desc, eq, inArray } from 'drizzle-orm';
+import { decisionAuthorityLabel, readDecisionProvenance } from './decision-provenance.js';
 
 /**
  * `apps/mcp-server/src/lib/policy-teaching` — COOD-88.
@@ -112,7 +113,16 @@ export async function findMotivatingDecisions(
         .where(and(inArray(d.id, ids), eq(d.projectId, projectId)))
         .orderBy(desc(d.createdAt))
         .limit(MAX_DECISIONS);
-      return rows;
+      return rows.map((row) => {
+        const provenance = readDecisionProvenance(db, row.id);
+        return {
+          ...row,
+          rationale:
+            provenance.status === 'legacy_unknown'
+              ? row.rationale
+              : `[${decisionAuthorityLabel(provenance)}] ${row.rationale}`,
+        };
+      });
     }
 
     const edges = postgresSchema.decisionEdges;

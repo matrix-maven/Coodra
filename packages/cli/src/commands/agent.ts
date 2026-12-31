@@ -17,6 +17,13 @@ import {
 import { detectProjectRoot } from '../lib/detect.js';
 import type { WriteOutcome } from '../lib/init/types.js';
 import { classifyMachineRuntimePath, recordMachineManifest } from '../lib/machine-store/manifest.js';
+import { readHomeEnvKey, readTelemetryChoice } from '../lib/telemetry-env.js';
+import {
+  applyHarnessTelemetry,
+  type HarnessConfigOutcome,
+  harnessConfigPaths,
+  telemetryHarnessesFor,
+} from '../lib/telemetry-harness-config.js';
 import { commandTitle, hintLine, type KvRow, kvBlock, pc, sectionHead, terminalWidth } from '../ui/index.js';
 
 /**
@@ -312,6 +319,18 @@ async function runWire(
     );
   }
 
+  // COOD-124: a newly added Claude Code/Codex gets the managed telemetry exporter when telemetry is on.
+  let telemetryOutcomes: HarnessConfigOutcome[] = [];
+  if (mode === 'add' && readTelemetryChoice(resolved.coodraHome) === 'enabled') {
+    telemetryOutcomes = applyHarnessTelemetry(
+      'configure',
+      telemetryHarnessesFor(results.filter((r) => r.error === undefined).map((r) => r.id)),
+      harnessConfigPaths(userHome, resolved.coodraHome),
+      telemetryPortFor(resolved.coodraHome, options.env),
+      dryRun,
+    );
+  }
+
   if (json) {
     io.writeStdout(
       `${JSON.stringify(
@@ -322,6 +341,7 @@ async function runWire(
           mode: resolved.mode,
           dryRun,
           agents: results,
+          telemetry: telemetryOutcomes,
           policyProjection: { mode: 'db_runtime_cache', written: [] },
         },
         null,
@@ -346,6 +366,7 @@ async function runWire(
     }
     if (r.note !== undefined) io.writeStdout(`  ${pc.gray(`→ ${r.note}`)}\n`);
   }
+  printTelemetryOutcomes(io, telemetryOutcomes);
   io.writeStdout(`\n${pc.gray('=')} Policy state is DB-backed at runtime; no agent config policy projection written\n`);
   io.writeStdout(
     `\n${hintLine(
@@ -419,9 +440,18 @@ export async function runAgentRemoveCommand(
     }
   }
 
+  // COOD-124: removing Claude Code/Codex also removes the exporter settings Coodra wrote for it (only those).
+  const telemetryOutcomes = applyHarnessTelemetry(
+    'unconfigure',
+    telemetryHarnessesFor(results.filter((r) => r.error === undefined).map((r) => r.id)),
+    harnessConfigPaths(userHome, coodraHome),
+    telemetryPortFor(coodraHome, options.env),
+    dryRun,
+  ).filter((o) => o.action !== 'absent');
+
   if (json) {
     io.writeStdout(
-      `${JSON.stringify({ ok: true, command: 'remove', projectRoot: cwd, dryRun, agents: results }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, command: 'remove', projectRoot: cwd, dryRun, agents: results, telemetry: telemetryOutcomes }, null, 2)}\n`,
     );
     return io.exit(EXIT_OK);
   }
@@ -440,7 +470,25 @@ export async function runAgentRemoveCommand(
       io.writeStdout(`  ${glyphForAction(o.action)} ${o.path}: ${o.action} ${pc.gray(`(${o.notes ?? ''})`)}\n`);
     }
   }
+  printTelemetryOutcomes(io, telemetryOutcomes);
   return io.exit(EXIT_OK);
+}
+
+function telemetryPortFor(coodraHome: string, env: NodeJS.ProcessEnv | undefined): number {
+  const raw = (env ?? process.env).MCP_SERVER_PORT ?? readHomeEnvKey(coodraHome, 'MCP_SERVER_PORT') ?? '3100';
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : 3100;
+}
+
+function printTelemetryOutcomes(io: AgentIO, outcomes: readonly HarnessConfigOutcome[]): void {
+  if (outcomes.length === 0) return;
+  io.writeStdout(`\n${pc.bold('Native telemetry')}\n`);
+  for (const o of outcomes) {
+    const mark = ['conflict', 'error', 'kept'].includes(o.action) ? pc.yellow('!') : pc.green('✓');
+    io.writeStdout(
+      `  ${mark} ${o.harness === 'claude_code' ? 'Claude Code' : 'Codex'}: ${o.notes} ${pc.gray(`(${o.path})`)}\n`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------

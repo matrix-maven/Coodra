@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decisionProvenanceInputSchema, decisionProvenanceViewSchema } from '../../lib/decision-provenance.js';
 
 /**
  * Input + output schemas for `coodra__record_decision` (§24.4, S13).
@@ -42,6 +43,11 @@ const workPackSlugSchema = z
 export const recordDecisionInputSchema = z
   .object({
     runId: z.string().min(1, 'runId is required').max(256),
+    provenance: decisionProvenanceInputSchema
+      .optional()
+      .describe(
+        'Preserve the existing source/agreement/delegation interaction. Reports are not verified authority; omit unknown information. Local solo SQLite only.',
+      ),
     description: z
       .string()
       .min(1, 'description is required')
@@ -104,6 +110,7 @@ const successBranch = z
     // Lets the agent detect silently-deduped retries without re-reading
     // the DB.
     created: z.boolean(),
+    provenance: decisionProvenanceViewSchema.optional(),
     relatedDecisionCandidates: z
       .array(
         z
@@ -167,6 +174,13 @@ export const recordDecisionOutputSchema = z.union([
   authRequiredBranch,
   supersedesNotFoundBranch,
   supersessionCycleBranch,
+  z
+    .object({
+      ok: z.literal(false),
+      error: z.enum(['invalid_provenance_evidence', 'provenance_unsupported', 'provenance_conflict']),
+      howToFix: z.string(),
+    })
+    .strict(),
 ]);
 
 export type RecordDecisionInput = z.infer<typeof recordDecisionInputSchema>;

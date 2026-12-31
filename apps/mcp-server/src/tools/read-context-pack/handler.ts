@@ -1,8 +1,9 @@
 import { type DbHandle, postgresSchema, sqliteSchema } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
 import { asc, eq } from 'drizzle-orm';
-
 import type { ToolContext } from '../../framework/tool-context.js';
+import { checkpointAuthorSchema } from '../../lib/checkpoint-author.js';
+import { readDecisionProvenance } from '../../lib/decision-provenance.js';
 import {
   READ_CONTEXT_PACK_DEFAULT_DECISIONS_LIMIT,
   READ_CONTEXT_PACK_MAX_CONTENT_BYTES,
@@ -193,6 +194,15 @@ function safeJsonParseMeta(raw: string | null) {
     if (Array.isArray(m.openTodos)) {
       result.openTodos = m.openTodos.filter((v): v is string => typeof v === 'string');
     }
+    const cp = m.checkpoint as Record<string, unknown> | undefined;
+    if (cp !== undefined && cp !== null && typeof cp.snapshotId === 'string' && typeof cp.evidenceDigest === 'string') {
+      const author = checkpointAuthorSchema.safeParse(cp.author);
+      result.checkpoint = {
+        snapshotId: cp.snapshotId,
+        evidenceDigest: cp.evidenceDigest,
+        ...(author.success ? { author: author.data } : {}),
+      };
+    }
     return result;
   } catch {
     return null;
@@ -279,6 +289,7 @@ export function createReadContextPackHandler(deps: ReadContextPackHandlerDeps) {
       source: normalizeSource(pack.source),
       meta: safeJsonParseMeta(pack.meta),
       decisions: decisionRows.map((r) => ({
+        provenance: readDecisionProvenance(deps.db, r.id),
         id: r.id,
         description: r.description,
         rationale: r.rationale,

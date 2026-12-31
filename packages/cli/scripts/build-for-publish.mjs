@@ -31,6 +31,7 @@ const steps = [
   ['@coodra/shared', 'build'],
   ['@coodra/db', 'build'],
   ['@coodra/policy', 'build'],
+  ['@coodra/lifecycle', 'build'],
   ['@coodra/cli', 'build:tsc-only'],
   ['@coodra/web-v2', 'build'],
   ['@coodra/cli', 'build'],

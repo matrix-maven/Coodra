@@ -4,6 +4,36 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- **Task-scoped Decision history uses explicit artifact links.** Changing a Run’s current task or issue no longer moves earlier Decisions into the new task. Legacy unlinked Decisions remain accessible by project or Run.
+
+- **Claude Code compaction is no longer blocked by Coodra's "Decisions but no Context Pack" rule, regardless of the `checkpoint` setting.** Blocking `PreCompact` during context-limit error recovery makes the user's request fail, and `trigger: "auto"` cannot tell that case from proactive compaction. Other harnesses keep the old one-time nudge. Setting `checkpoint.stop` to `off` (the default) disables automatic checkpoint requests only; it does not restore the old blocker.
+
+### Fixed
+
+- **Checkpoint requests after a bypass.** A long run of read-only events could fill the 200-event snapshot so a request carried no file change, and new work after a bypass then got no request; snapshots now include proven changes first, and new work is judged on everything uncovered. An explicit bypass before the first request is now honoured by later Stops and by `PreCompact`, while `checkpoint_snapshot` action `issue` still resumes it. A snapshot opened before that bypass no longer brings the work back, and with more than 200 file changes the newest are included first, so new work gets its full two requests. Saving a checkpoint no longer gives back a request already made, so late-arriving work cannot draw a third.
+- **Upgrading kept stale Claude Code hooks.** `coodra agent add` now refreshes a `hooks.json` that an earlier Coodra release generated (one that only calls Coodra's `lifecycle_event`), so upgraded installs forward tool results. `coodra doctor` reports when the plugin version Claude Code loads still has the old hooks; run `coodra agent repair claude`.
+- **Checkpoint recovery and attribution (live findings).** `checkpoint_snapshot` returns the source `runId` to save with; native hooks bind a session's own MCP connection to its Run, so checkpoint authors are identified without `get_run_id`; and `get_run_id` without `agentSessionId` returns that Run instead of creating a second one.
+- **Claude compaction recovery retains queued work and retires superseded reminders.** With checkpoint requests enabled, PreCompact reuses the existing bounded three-second persistence wait before freezing pending evidence, then allows compaction even on timeout. Retry exhaustion also bypasses earlier snapshots whose exact evidence belongs to that attempt; work remains uncovered. Verified with pinned native-host context-error fault injection, not natural provider overflow.
+
+- **Claude plugin-scoped Coodra/Graphify tools no longer capture or policy-check themselves.** Both generated hooks and the server guard recognize native plugin namespaces, while third-party namespaces remain eligible. Refresh installed hooks to pick up the matcher change.
+
+- **Claude Code plugin hooks now forward `tool_response.type` and `tool_response.filePath`.** Without them no tool result could be proven successful, so checkpoint requests could never fire. `Edit` results are now recognised as successful mutations (`MultiEdit` and `NotebookEdit` are not yet). Reinstall or update the plugin hooks to pick this up.
+- **Stop now waits briefly for queued evidence** before deciding whether a checkpoint is needed, and fully covered leftover snapshots no longer produce recovery notes.
+
+### Added
+
+- **Codex checkpoints (COOD-134).** With `"checkpoint": { "stop": "request" }`, Codex now gets the same Stop checkpoint request as Claude Code. A successful `apply_patch` counts as proven work, while shell output never does. Stop replies in Codex's own `decision: "block"` shape, bounded by the same two-request budget. Compaction is frozen, never vetoed. Every file a patch touches goes through the privacy checks, so one private file omits the whole patch. Verified live on Codex CLI 0.171.0-alpha.13.2. Codex asks before each MCP tool call, so approve Coodra's tools once or set `default_tools_approval_mode` for the Coodra server. Reinstall the Codex plugin to pick up the hook changes. Codex cuts SessionEnd hooks off after 3 seconds, so run finalization now continues in a background worker after the hook replies, instead of risking being stopped partway.
+
+- **Native telemetry is on by default at install (metadata only, local).** `coodra install` configures Claude Code and Codex to export to the local receiver through the project-neutral endpoint, explains what is collected, and records your choice. Opt out with `--no-telemetry` or `coodra telemetry disable`; the opt-out is kept on later installs and upgrades. Existing exporters are never redirected, and disable/uninstall remove only the settings Coodra wrote. `coodra telemetry status` shows configured versus actually received.
+- **Capture and checkpoint diagnostics on each Run page**: evidence and omission states, queued and dead-lettered writes, Stop requests, uncovered work, each checkpoint's outcome, and native telemetry usage observed while it was authored.
+- **Local Decision provenance reports (COOD-104 / Epic 3 minimum).** Preserve source/recorder identity, reported proposal/agreement/scoped delegation and exact content/evidence digests through retries and reads. Agreement remains explicitly unverified; legacy authority is unspecified. Proposals and unverified replacements cannot supersede reported user agreement through this MCP path. Local SQLite only; full authority/version lifecycle, web/cloud and live-host verification remain pending.
+
+- **Local checkpoint source/author and task attribution (COOD-104).** Transport-bound author metadata is separate from the source Run. `bind_work_pack` records explicit binding revisions; delayed evidence, checkpoint links and Decision retries preserve accepted source task membership. Missing binding/author history stays unknown. SQLite fixtures only; delegated-host and Postgres parity remain unverified.
+
+- **Experimental, unverified checkpoint coverage (COOD-104).** Server-issued evidence snapshots (`checkpoint_snapshots`, new migration), a `checkpoint_snapshot` tool, `save_context_pack` `meta.checkpoint` readback validation, and an opt-in `checkpoint: { "stop": "request" }` project setting that asks the agent for a checkpoint on Stop (bounded retries, explicit bypass) and surfaces interrupted capture at SessionStart. Off by default. Local solo SQLite only. A pinned live run on Claude Code 2.1.330 (`-p`, one model) observed Stop continuation, save/readback, interruption recovery, retry exhaustion and manual compaction; automatic compaction, interactive sessions and delegation are unverified.
+
 ## [0.5.14] - 2026-08-20
 
 ### Fixed

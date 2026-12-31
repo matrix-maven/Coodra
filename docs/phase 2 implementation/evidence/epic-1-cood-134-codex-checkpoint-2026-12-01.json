@@ -1,0 +1,86 @@
+{
+  "codex": "codex-cli 0.171.0-alpha.13.2",
+  "exit": 0,
+  "codexItems": [
+    {
+      "type": "file_change",
+      "tool": null,
+      "status": "completed",
+      "paths": ["notes.txt"]
+    },
+    {
+      "type": "mcp_tool_call",
+      "tool": "checkpoint_snapshot",
+      "status": "completed",
+      "paths": []
+    },
+    {
+      "type": "mcp_tool_call",
+      "tool": "read_run_evidence",
+      "status": "completed",
+      "paths": []
+    },
+    {
+      "type": "mcp_tool_call",
+      "tool": "save_context_pack",
+      "status": "completed",
+      "paths": []
+    }
+  ],
+  "codexWarnings": [
+    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."
+  ],
+  "local": {
+    "runs": [
+      {
+        "id": "run:1f061787-9dbe-4657-bb3a-8c2a1fafd184:01a2309d-8300-79b2-a983-f9494c896ded:989e35b9-9473-477a-b868-736ed5c33f38",
+        "agent_type": "codex",
+        "session_id": "01a2309d-8300-79b2-a983-f9494c896ded",
+        "status": "completed",
+        "ended_at": 1796111997
+      }
+    ],
+    "snapshots": [
+      {
+        "id": "ckpt_0f2c1d36-5347-4a5c-9105-1f0a9ee977a5",
+        "status": "covered",
+        "attempts": 1,
+        "context_pack_id": "cp_de1b7421-4ec1-458c-81ea-7837049b81ac",
+        "source_run_id": "run:1f061787-9dbe-4657-bb3a-8c2a1fafd184:01a2309d-8300-79b2-a983-f9494c896ded:989e35b9-9473-477a-b868-736ed5c33f38"
+      }
+    ],
+    "coveredEvidence": [["user_prompt", "unknown"], ["apply_patch", "succeeded"], ["apply_patch", "unknown"]],
+    "pack": {
+      "id": "cp_de1b7421-4ec1-458c-81ea-7837049b81ac",
+      "source": "agent",
+      "meta": "{\"affectedFiles\":[\"notes.txt\"],\"testStatus\":\"skip\",\"checkpoint\":{\"snapshotId\":\"ckpt_0f2c1d36-5347-4a5c-9105-1f0a9ee977a5\",\"evidenceDigest\":\"bffe71a293671b1ceb7a2246e71e063d5546f517707d88d8e5b35e6d35e48537\",\"author\":{\"runId\":null,\"transportSessionId\":\"stdio-1a678201-200c-4e8c-91a8-4b65cec66f5f\",\"agentType\":\"codex\",\"identitySource\":\"transport_only\"}}}"
+    }
+  },
+  "checks": {
+    "codex exit 0": true,
+    "codex wrote notes.txt through apply_patch": true,
+    "one Codex Run captured through the hooks": true,
+    "a checkpoint was covered": true,
+    "covered evidence includes a succeeded apply_patch": true,
+    "cited pack carries the checkpoint manifest": true,
+    "Codex made the checkpoint MCP calls": true,
+    "real ~/.codex config.toml and hooks.json unchanged": true,
+    "SessionEnd finalized the Run (detached worker)": true,
+    "Codex reported no hook timeout clamp": true
+  },
+  "notes": {
+    "date": "2026-12-01",
+    "run": "after the SessionEnd worker and hook-config fixes",
+    "codexFlags": [
+      "--ignore-user-config",
+      "--ephemeral",
+      "--dangerously-bypass-hook-trust",
+      "-s workspace-write",
+      "approval_policy=never",
+      "mcp_servers.coodra.default_tools_approval_mode=approve"
+    ],
+    "hookPath": "generated hook-runner.mjs, stdio fallback (no daemon); SessionEnd finalized by a detached worker",
+    "authorIdentity": "transport_only: the agent MCP transport is not bound to the Codex Run (hooks run in separate processes)"
+  }
+}

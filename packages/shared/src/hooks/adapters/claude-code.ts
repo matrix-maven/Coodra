@@ -61,6 +61,33 @@ export function adaptClaudeCode(payload: ClaudeCodeHookPayload, options: AdaptCl
     rawAt: now().toISOString(),
   };
 
+  if (payload.hook_event_name === 'PostToolUse' || payload.hook_event_name === 'PostToolUseFailure') {
+    event.toolResult = payload.hook_event_name === 'PostToolUseFailure' ? payload.tool_error : payload.tool_response;
+    // PostToolUse may contain failure results too. Never turn a policy allow
+    // or a generic post event into proof that a mutation succeeded.
+    event.executionStatus = payload.hook_event_name === 'PostToolUseFailure' ? 'failed' : 'unknown';
+    const result = payload.tool_response;
+    if (result !== null && typeof result === 'object' && !Array.isArray(result)) {
+      const response = result as Record<string, unknown>;
+      if (response.is_error === true) event.executionStatus = 'failed';
+      else if (
+        event.executionStatus !== 'failed' &&
+        typeof response.filePath === 'string' &&
+        response.filePath.length > 0 &&
+        !response.filePath.startsWith('${') &&
+        // Observed live on Claude Code 2.1.330: Write responds {type: 'create'|'update', filePath, ...};
+        // Edit responds {filePath, oldString, newString, structuredPatch, ...} with no `type`. Failures arrive as
+        // PostToolUseFailure, so a PostToolUse response naming the edited file is the proof for Edit. MultiEdit
+        // and NotebookEdit response shapes are not yet observed, so they stay `unknown`.
+        ((payload.tool_name === 'Write' && (response.type === 'create' || response.type === 'update')) ||
+          payload.tool_name === 'Edit')
+      ) {
+        event.executionStatus = 'succeeded';
+      }
+    }
+  }
+  if (payload.stop_hook_active !== undefined) event.stopHookActive = payload.stop_hook_active;
+
   if (payload.tool_use_id !== undefined) {
     (event as { turnId?: string }).turnId = payload.tool_use_id;
   }
