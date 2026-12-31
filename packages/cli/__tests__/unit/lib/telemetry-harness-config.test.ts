@@ -289,6 +289,46 @@ describe('COOD-124 managed harness telemetry config', () => {
       expect(out.notes).not.toContain('QA_PRIVATE_MARKER');
     });
 
+    // B1-8: text after a marker must not survive as a bare statement.
+    it.each([' (managed)', ' # kept by me', '   '])('removes the whole annotated end marker line (%j)', (note) => {
+      for (const eol of ['\n', '\r\n']) {
+        for (const extra of ['', approvals]) {
+          writeCodex('model = "x"\n');
+          configureCodexTelemetry(paths, port);
+          const annotated = codex().replace('# END COODRA NEUTRAL TELEMETRY', `${extra}$&${note}`);
+          writeCodex(annotated.replace(/\n/g, eol));
+          expect(configureCodexTelemetry(paths, 3999).action).toBe('wrote');
+          expect(codex()).toContain(`# END COODRA NEUTRAL TELEMETRY${note}`);
+          expect(() => parseToml(codex())).not.toThrow();
+          expect(unconfigureCodexTelemetry(paths, 3999).action).toBe('removed');
+          expect(codex()).not.toMatch(/otel|COODRA|managed|kept by me/);
+          expect((parseToml(codex()) as Json).model).toBe('x');
+        }
+      }
+    });
+
+    it('does not write when the file would not parse afterwards, and keeps ownership for a retry', () => {
+      writeCodex('');
+      configureCodexTelemetry(paths, port);
+      const broken = `${codex()}\n[broken\n`;
+      writeCodex(broken);
+      for (const out of [configureCodexTelemetry(paths, 3999), unconfigureCodexTelemetry(paths, port)]) {
+        expect(out.action).toBe('error');
+        expect(codex()).toBe(broken);
+      }
+      writeCodex(broken.replace('[broken\n', ''));
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('removed');
+    });
+
+    it('treats a key added right after the end marker as part of [otel]', () => {
+      writeCodex('model = "x"\n');
+      configureCodexTelemetry(paths, port);
+      writeCodex(`${codex()}trace_exporter = "none"\n`);
+      const before = codex();
+      expect(unconfigureCodexTelemetry(paths, port).action).toBe('kept');
+      expect(codex()).toBe(before);
+    });
+
     it('leaves unparseable TOML untouched', () => {
       writeCodex('this is = = not toml');
       expect(configureCodexTelemetry(paths, port).action).toBe('error');

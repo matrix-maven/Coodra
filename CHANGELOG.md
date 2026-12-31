@@ -4,6 +4,13 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-31 (internal build, not published to npm)
+
+### Fixed
+
+- **`coodra telemetry disable` could leave Codex's config unreadable** when a note followed the end marker. The whole marker line is now removed, and Coodra writes the file only if the result is valid TOML.
+- **A key added just below the end marker moved out of `[otel]` on disable.** It now counts as your edit.
+
 ## [0.6.3] - 2026-12-31 (internal build, not published to npm)
 
 ### Fixed
