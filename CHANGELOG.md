@@ -8,6 +8,7 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ### Fixed
 
+- **Untrusted Codex hooks were reported as healthy.** `doctor` now reads Codex's trust status and stays yellow until the hooks are trusted and a hook record has arrived; `install` warns and lists the steps. Coodra never approves hooks itself.
 - **Agent telemetry reported operations from before telemetry started as "hook only".** They are now "not comparable: ran before the earliest telemetry kept for this session".
 - **Claude Code's version was not recorded with its telemetry**, so the overview listed only Codex.
 - **`coodra doctor` left a queued audit job that could never succeed** each time it ran its policy probe. A failed cleanup is now reported instead of ignored.

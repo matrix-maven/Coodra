@@ -1,7 +1,8 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { access, readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
+import { type CodexHookTrust, codexTrustSteps, readCodexHookTrust } from '../../lib/agents/codex-hook-trust.js';
 import {
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_NAME,
@@ -9,6 +10,7 @@ import {
   LEGACY_CODEX_PERSONAL_PLUGIN_KEY,
   probeCodexPlugin,
 } from '../../lib/agents/codex-plugin.js';
+import { openLocalDb } from '../../lib/open-local-db.js';
 import type { Check } from '../types.js';
 
 /**
@@ -42,24 +44,9 @@ import type { Check } from '../types.js';
  *    scans that live cache directly — not just Coodra's own generated
  *    source, which will always look correct post-fix regardless of what
  *    Codex actually has cached.
- * 2. Separately, Codex Desktop gates plugin-bundled hooks behind a
- *    one-time interactive trust review (its own docs —
- *    developers.openai.com/codex/hooks) that is invisible to `codex
- *    plugin list --json` and to ~/.codex/config.toml (confirmed live,
- *    2026-08-08: the plugin's config.toml entry only ever carries
- *    `enabled`, no hook-trust field exists anywhere in that file). This is
- *    the part genuinely unverifiable from here — see the green-path
- *    caveat below.
- *
- * probeCodexPlugin's own CLI fast-path — isInstalled(codexBin) true means
- * manifest/marketplace/mcp/hooks/skills are all reported true — is
- * accurate as far as it goes (the hook DEFINITION really is registered),
- * but "registered" and "trusted to actually fire" are two different
- * Codex-side facts, and only the first is checkable from here. Rather than
- * downgrade a real positive signal to a false "missing" (Coodra has no
- * better evidence either way), a green result says exactly what was
- * verified and hands the user the one manual step Coodra cannot perform
- * or detect.
+ * 2. Codex runs a plugin's hooks only after the user trusts them, and installing the plugin does
+ *    not. `codex plugin list` does not say; the app server's `hooks/list` does (see
+ *    `lib/agents/codex-hook-trust.ts`).
  *
  * Read-only — never writes to config.toml or the plugin cache.
  */
@@ -116,13 +103,34 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+async function lastCodexHookAt(dataDb: string): Promise<Date | null> {
+  try {
+    await access(dataDb);
+    const handle = await openLocalDb(dataDb);
+    try {
+      const row = handle.raw
+        .prepare(
+          `SELECT max(e.created_at) AS at FROM run_events e JOIN runs r ON r.id = e.run_id
+            WHERE r.agent_type = 'codex' AND e.phase IN ('pre', 'post')`,
+        )
+        .get() as { at: number | null } | undefined;
+      return row?.at ? new Date(row.at * 1000) : null;
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 export const codexHookRegistrationCheck: Check = {
   id: 39,
   name: 'Codex native plugin (coodra@coodra) is installed with manifest, MCP, hooks, and skills wired',
   severity: 'yellow',
   async run(ctx) {
     const userHome = ctx.env.HOME || ctx.env.USERPROFILE || homedir();
-    const probe = await probeCodexPlugin({ cwd: ctx.cwd, userHome }, createCodexCliRunner(DOCTOR_CLI_PROBE_TIMEOUT_MS));
+    const runner = createCodexCliRunner(DOCTOR_CLI_PROBE_TIMEOUT_MS);
+    const probe = await probeCodexPlugin({ cwd: ctx.cwd, userHome }, runner);
 
     const danglingPluginEntry = await findDanglingCoodraPluginEntry(userHome);
     if (danglingPluginEntry !== null) {
@@ -169,14 +177,59 @@ export const codexHookRegistrationCheck: Check = {
           'Run `coodra agent add codex` (or `coodra agent repair codex`) to (re)install the native Codex plugin.',
       };
     }
+    // Installed and wired. Codex still runs none of it until the user trusts the hooks, so report
+    // trust and actual delivery separately and go green only once a hook record has arrived.
+    const installed = 'native Codex plugin (coodra@coodra) is installed with manifest, MCP, hooks, and skills wired';
+    const binary = await runner.detect(userHome);
+    const trust: CodexHookTrust =
+      binary === null
+        ? { state: 'unknown', reason: 'the codex CLI was not found' }
+        : await readCodexHookTrust({
+            codexBin: binary.path,
+            userHome,
+            cwd: ctx.cwd,
+            env: ctx.env,
+            timeoutMs: DOCTOR_CLI_PROBE_TIMEOUT_MS,
+          });
+    const steps = codexTrustSteps(binary?.path ?? 'codex');
+
+    if (trust.state === 'listed') {
+      if (trust.total === 0) {
+        return {
+          status: 'yellow',
+          detail: `${installed}, but Codex lists none of its hooks here.`,
+          remediation: 'Run `coodra agent repair codex`, then reopen the Codex or ChatGPT app.',
+        };
+      }
+      if (trust.untrusted > 0) {
+        return {
+          status: 'yellow',
+          detail: `${installed}, but ${trust.untrusted} of ${trust.total} hooks are not trusted, so Codex will not run them.`,
+          remediation: steps,
+        };
+      }
+      if (trust.disabled > 0) {
+        return {
+          status: 'yellow',
+          detail: `${installed}, but ${trust.disabled} of ${trust.total} hooks are disabled in Codex.`,
+          remediation: steps,
+        };
+      }
+    }
+
+    const trusted =
+      trust.state === 'listed' ? `all ${trust.total} hooks trusted` : `hook trust not checked (${trust.reason})`;
+    const lastHookAt = await lastCodexHookAt(ctx.dataDb);
+    if (lastHookAt === null) {
+      return {
+        status: 'yellow',
+        detail: `${installed}; ${trusted}; no Codex hook record has arrived yet.`,
+        remediation: `Send a message in Codex inside a Coodra project, then run doctor again. If none arrives: ${steps}`,
+      };
+    }
     return {
       status: 'green',
-      detail:
-        'native Codex plugin (coodra@coodra) is installed with manifest, MCP, hooks, and skills wired, and no ' +
-        "look-around regex was found in any cached version of hooks.json. This cannot confirm Codex Desktop's " +
-        'separate, one-time hook-trust review has been completed, since Codex exposes no CLI/file signal for ' +
-        'that. If hooks still do not fire (no SessionStart/PreToolUse/PostToolUse rows appear for new tasks), ' +
-        'open Codex Desktop, run `/hooks`, and review/trust the Coodra hook definition, then start a fresh task.',
+      detail: `${installed}; ${trusted}; last Codex hook record ${lastHookAt.toISOString()}.`,
     };
   },
 };

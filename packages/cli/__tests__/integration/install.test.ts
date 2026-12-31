@@ -83,6 +83,33 @@ describe('runInstallCommand — integration', () => {
     expect(stdout.join('')).not.toContain('COOD-6 through COOD-9');
   });
 
+  it('tells the user when Codex will not run the installed hooks', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'coodra-install-home-'));
+    const userHome = await mkdtemp(join(tmpdir(), 'coodra-install-userhome-'));
+    const { io, stdout } = makeIO();
+
+    await expect(
+      runInstallCommand(
+        {
+          home,
+          userHome,
+          env: {},
+          graphifyRunner: async () => ({ ok: true }),
+          graphifyProbeUv: async () => true,
+          graphifyVerify: async () => ({ ok: true }),
+          readCodexHookTrust: async () => ({
+            codexBin: '/opt/codex',
+            trust: { state: 'listed', total: 11, untrusted: 11, disabled: 0 },
+          }),
+        },
+        io,
+      ),
+    ).rejects.toThrow('__exit__:0');
+
+    expect(stdout.join('')).toContain('11 of 11 Coodra hooks are not trusted');
+    expect(stdout.join('')).toContain('"/opt/codex" in your project folder, type /hooks');
+  });
+
   it('records detected but not installed agents in the machine manifest', async () => {
     const home = await mkdtemp(join(tmpdir(), 'coodra-install-home-'));
     const userHome = await mkdtemp(join(tmpdir(), 'coodra-install-userhome-'));

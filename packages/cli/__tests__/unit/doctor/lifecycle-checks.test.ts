@@ -17,6 +17,15 @@ import {
 import type { AgentContext } from '../../../src/lib/agents/types.js';
 import { openLocalDb } from '../../../src/lib/open-local-db.js';
 
+const codex = vi.hoisted(() => ({
+  bin: null as string | null,
+  trust: { state: 'unknown', reason: 'test' } as Record<string, unknown>,
+}));
+vi.mock('../../../src/lib/agents/codex-hook-trust.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/agents/codex-hook-trust.js')>()),
+  readCodexHookTrust: async () => codex.trust,
+}));
+
 /**
  * `codexHookRegistrationCheck.run()` constructs its own real, short-timeout
  * `createCodexCliRunner` internally (same "deliberate, read-only exception"
@@ -37,7 +46,7 @@ vi.mock('../../../src/lib/agents/codex-plugin.js', async (importOriginal) => {
   return {
     ...actual,
     createCodexCliRunner: () => ({
-      detect: async () => null,
+      detect: async () => (codex.bin === null ? null : { path: codex.bin, viaPath: true }),
       installMarketplaceAndPlugin: async () => {
         throw new Error('unexpected: codex CLI should not be invoked in this test');
       },
@@ -45,6 +54,7 @@ vi.mock('../../../src/lib/agents/codex-plugin.js', async (importOriginal) => {
         throw new Error('unexpected: codex CLI should not be invoked in this test');
       },
       isInstalled: async () => {
+        if (codex.bin !== null) return true;
         throw new Error('unexpected: codex CLI should not be invoked in this test');
       },
     }),
@@ -280,11 +290,48 @@ describe('codexHookRegistrationCheck (39)', () => {
     cwd = await mkdtemp(join(tmpdir(), 'doctor-39-cwd-'));
   });
 
-  it('GREEN when the native plugin is fully wired (manifest, marketplace, mcp, hooks, skills)', async () => {
+  async function seedCodexHook(): Promise<void> {
+    await mkdir(join(homeDir, '.coodra'), { recursive: true });
+    const handle = await openLocalDb(join(homeDir, '.coodra', 'data.db'), { loadVecExtension: true });
+    migrateSqlite(handle.db);
+    handle.raw.exec(`
+      INSERT INTO projects (id, slug, org_id, name) VALUES ('p', 'p', 'o', 'P');
+      INSERT INTO runs (id, project_id, session_id, agent_type, mode, status)
+        VALUES ('r', 'p', 's', 'codex', 'solo', 'in_progress');
+      INSERT INTO run_events (id, run_id, phase, tool_name, tool_use_id, tool_input, outcome)
+        VALUES ('e', 'r', 'pre', 'Bash', 'k', '{}', 'allow');
+    `);
+    handle.close();
+  }
+
+  const runCheck = () =>
+    codexHookRegistrationCheck.run(
+      buildCheckContext({ env: { HOME: homeDir }, coodraHomeOverride: join(homeDir, '.coodra'), cwd: homeDir }),
+    );
+
+  it.each([
+    ['hooks are untrusted', { untrusted: 11, disabled: 0 }, true, 'yellow', /11 of 11 hooks are not trusted/],
+    ['hooks are disabled', { untrusted: 0, disabled: 2 }, true, 'yellow', /2 of 11 hooks are disabled/],
+    ['nothing has been delivered', { untrusted: 0, disabled: 0 }, false, 'yellow', /no Codex hook record/],
+    ['trusted and delivering', { untrusted: 0, disabled: 0 }, true, 'green', /all 11 hooks trusted; last/],
+  ])('when the plugin is wired and %s', async (_name, counts, delivered, status, detail) => {
     await installCodexPlugin(agentCtx(), noCliRunner());
-    const result = await codexHookRegistrationCheck.run(ctxWithHome(homeDir, { env: { HOME: homeDir } }));
+    if (delivered) await seedCodexHook();
+    codex.trust = { state: 'listed', total: 11, ...counts };
+    codex.bin = '/opt/codex';
+    const result = await runCheck().finally(() => {
+      codex.bin = null;
+    });
+    expect(result.status).toBe(status);
+    expect(result.detail).toMatch(detail);
+  });
+
+  it('GREEN with trust stated as unchecked when Codex cannot be asked but records arrive', async () => {
+    await installCodexPlugin(agentCtx(), noCliRunner());
+    await seedCodexHook();
+    const result = await runCheck();
     expect(result.status).toBe('green');
-    expect(result.detail).toMatch(/hook-trust review/);
+    expect(result.detail).toMatch(/hook trust not checked/);
   });
 
   it('YELLOW when a legacy coodra@personal plugin entry points at a missing marketplace', async () => {
