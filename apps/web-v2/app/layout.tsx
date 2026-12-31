@@ -1,12 +1,12 @@
 import { userInfo } from 'node:os';
 import type { Metadata } from 'next';
-import { Cormorant_Garamond, Inter_Tight, JetBrains_Mono } from 'next/font/google';
 
 import { Sidebar } from '@/components/Sidebar';
 import { tryGetActor } from '@/lib/auth';
 import { clerkAppearance } from '@/lib/clerk-appearance';
 import { resolveDeploymentMode, resolveIdentityMode } from '@/lib/deployment-mode';
 import { listProjects } from '@/lib/queries/projects';
+import './fonts/fonts.css';
 import './globals.css';
 
 // The sidebar footer shows the machine's user in solo mode. Resolve it at
@@ -25,26 +25,6 @@ function resolveLocalUserName(): string {
   }
   return process.env.USER ?? process.env.USERNAME ?? process.env.LOGNAME ?? 'local';
 }
-
-const interTight = Inter_Tight({
-  subsets: ['latin'],
-  variable: '--font-inter-tight',
-  weight: ['300', '400', '500', '600', '700'],
-  display: 'swap',
-});
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  variable: '--font-cormorant',
-  weight: ['400', '500', '600'],
-  style: ['normal', 'italic'],
-  display: 'swap',
-});
-const mono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-jetbrains-mono',
-  weight: ['300', '400', '500', '600'],
-  display: 'swap',
-});
 
 export const metadata: Metadata = {
   title: 'Coodra — App',
@@ -109,11 +89,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   const shell = (
-    <html
-      lang="en"
-      className={`${interTight.variable} ${cormorant.variable} ${mono.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>
         <a href="#main" className="skip-to-main">
           Skip to main content
