@@ -4,6 +4,18 @@ All notable changes to `@coodra/cli` are recorded here. Format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+Before upgrading, back up your local store with `coodra db backup`: this release adds database migrations.
+
+### Fixed
+
+- **Windows: daemons never started under Task Scheduler.** The launcher redirected output and errors to one log with two redirects, which Windows PowerShell refuses, so `coodra start` timed out with empty logs.
+- **Windows: `coodra stop` reported success but left the daemons running.** Ending a scheduled task killed only its PowerShell launcher.
+- **Windows: daemons did not start on battery power, stopped when a laptop switched to battery, and ended after 72 hours.** Tasks are now registered without those limits, for your own logon only, and a task Windows refuses to create or run is reported as an error.
+- **`coodra team migrate` failed on the current database schema** while planning, while copying Context Packs, and while renaming local project ids. It still does not copy policy rules or Work Packs to the cloud.
+- **The web app no longer downloads fonts from Google when it is built.** The fonts ship with it under the SIL Open Font License.
+
 ### Changed
 
 - **Task-scoped Decision history uses explicit artifact links.** Changing a Run’s current task or issue no longer moves earlier Decisions into the new task. Legacy unlinked Decisions remain accessible by project or Run.

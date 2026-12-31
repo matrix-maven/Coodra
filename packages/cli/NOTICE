@@ -22,6 +22,13 @@ owned by Matrix Maven.
 Upstream project: https://github.com/Graphify-Labs/graphify
 Python package used by Coodra: `graphifyy[mcp]`
 
+Fonts
+-----
+
+The bundled web app includes Cormorant Garamond, Inter Tight and JetBrains Mono,
+each under the SIL Open Font License 1.1. Their copyright notices and the
+license text are in dist/runtime/web/licenses/.
+
 Dependency license review
 -------------------------
 
