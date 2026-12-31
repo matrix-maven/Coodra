@@ -166,6 +166,7 @@ async function main() {
   const webStaticSrc = resolve(repoRoot, 'apps/web-v2/.next/static');
   const webPublicSrc = resolve(repoRoot, 'apps/web-v2/public');
   const webDst = resolve(cliDist, 'runtime/web');
+  const webFontsDir = resolve(repoRoot, 'apps/web-v2/app/fonts');
   if (!existsSync(webStandaloneSrc)) {
     // Soft-skip path. The web standalone tree is only produced by
     // `pnpm --filter @coodra/web-v2 build` (Next.js `next build`),
@@ -212,6 +213,12 @@ async function main() {
     cpSync(webPublicSrc, webPublicDst, { recursive: true });
   }
   console.log(`bundle: copied apps/web-v2/.next/standalone → ${webDst}`);
+  // The fonts in the static chunks are OFL: their license must ship with them.
+  const licensesDst = resolve(webDst, 'licenses');
+  mkdirSync(licensesDst, { recursive: true });
+  for (const name of ['OFL-cormorantgaramond.txt', 'OFL-intertight.txt', 'OFL-jetbrainsmono.txt']) {
+    cpSync(resolve(webFontsDir, name), resolve(licensesDst, name));
+  }
 
   // 6a) Restore the top-level node_modules/<pkg> entries that pnpm
   // normally creates. Next.js's standalone tracer copies the .pnpm

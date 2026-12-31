@@ -74,11 +74,12 @@ const CLI_TIMEOUT_MS = 15_000;
  * macOS only; Windows/Linux bundle locations aren't verified, so this
  * list intentionally stays short rather than guessing at unverified paths.
  */
-function knownCodexBundlePaths(userHome: string): readonly string[] {
-  return [
-    '/Applications/ChatGPT.app/Contents/Resources/codex',
-    join(userHome, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex'),
-  ];
+export function knownCodexBundlePaths(userHome: string): readonly string[] {
+  return ['/Applications', join(userHome, 'Applications')].flatMap((applications) => {
+    const resources = join(applications, 'ChatGPT.app', 'Contents', 'Resources');
+    // Current ChatGPT builds ship `codex-cli/bin/codex`; older ones had the binary directly in Resources.
+    return [join(resources, 'codex-cli', 'bin', 'codex'), join(resources, 'codex')];
+  });
 }
 
 async function isExecutableFile(path: string): Promise<boolean> {
@@ -264,7 +265,7 @@ export async function installCodexPlugin(
       action: 'unchanged',
       notes:
         'codex CLI not found on PATH or at known install locations; cannot register the plugin — install Codex ' +
-        '(or add it to PATH if already installed, e.g. via `~/Applications/ChatGPT.app/Contents/Resources/codex`), ' +
+        '(or add it to PATH if already installed, e.g. via `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`), ' +
         'then re-run `coodra agent add codex`',
     });
     return { outcomes, paths };
