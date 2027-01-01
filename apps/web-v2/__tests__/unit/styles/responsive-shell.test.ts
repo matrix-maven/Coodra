@@ -72,6 +72,12 @@ describe('app shell layout', () => {
     expect(css).toMatch(/\.topbar__search \{ flex: 0 1 200px; min-width: 96px; \}/);
   });
 
+  it('gives the project dropdown the same dark scrollbar', () => {
+    expect(rule('.side__project-list', css)).toMatch(/scrollbar-color:\s*var\(--rule-strong\) transparent/);
+    const sidebar = readFileSync(new URL('../../../components/Sidebar.tsx', import.meta.url), 'utf8');
+    expect(sidebar).toContain('className="side__project-list"');
+  });
+
   it('wraps long project names inside the sidebar at every width', () => {
     expect(css).toMatch(/\.side__project-name, \.side__project-slug \{ overflow-wrap: anywhere; \}/);
   });

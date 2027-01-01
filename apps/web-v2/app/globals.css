@@ -91,6 +91,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   /* Without these the browser draws its light default track on the dark surface. */
   scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent;
 }
+.side__project-list { scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent; }
 .side__group { margin-bottom: 22px; }
 .side__group-label {
   font-family: var(--mono); font-size: 9px; letter-spacing: 0.22em;
