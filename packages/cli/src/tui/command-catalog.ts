@@ -63,6 +63,7 @@ const CATEGORY_OF: Readonly<Record<string, string>> = {
   status: 'diagnose',
   doctor: 'diagnose',
   logs: 'diagnose',
+  queue: 'diagnose',
   metrics: 'diagnose',
   telemetry: 'diagnose',
   agents: 'agents',

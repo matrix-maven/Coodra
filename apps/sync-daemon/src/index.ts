@@ -5,6 +5,7 @@ import './bootstrap/ensure-stderr-logging.js';
 import { OutboxWorker } from '@coodra/cli/lib/outbox';
 import { createDb, migrateSqlite, type PostgresHandle, type SqliteHandle } from '@coodra/db';
 import { createLogger } from '@coodra/shared';
+import { startServiceLogRotation } from '@coodra/shared/log-rotation';
 
 import { env } from './config/env.js';
 import { createSyncDispatchHandler } from './lib/dispatch.js';
@@ -36,6 +37,7 @@ import { createTeamRowsPuller } from './lib/team-rows-puller.js';
 const bootLogger = createLogger('sync-daemon.boot');
 
 async function main(): Promise<void> {
+  startServiceLogRotation(process.env);
   // (1) Local SQLite handle.
   const localDbHandle = createDb({ kind: 'local' });
   if (localDbHandle.kind !== 'sqlite') {

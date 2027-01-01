@@ -98,12 +98,9 @@ export function tailFromOffset(path: string, fromOffset: number): TailFromOffset
   } catch {
     return { lines: [], newOffset: fromOffset };
   }
-  if (size <= fromOffset) {
-    // Either no growth, or the file was rotated/truncated. Reset to
-    // current size so we don't re-emit historical content on a file
-    // shrink (rotation).
-    return { lines: [], newOffset: size };
-  }
+  // Rotation truncates the file in place, so a smaller file holds only new lines.
+  if (size < fromOffset) fromOffset = 0;
+  if (size === fromOffset) return { lines: [], newOffset: size };
   const length = size - fromOffset;
   const buf = Buffer.alloc(length);
   const fd = openSync(path, 'r');

@@ -532,3 +532,7 @@ Remaining for COOD-118: Cursor, Devin and Antigravity cells (need signed-in CLIs
 ## Batch 1 verification and 0.6.4 upgrade — 31 December 2026
 
 COOD-125, 116, 124 and 122 were exercised, independently verified, merged (`f66966e`) and installed locally as 0.6.4 (not published to npm). COOD-116, 124 and 125 keep open acceptance items. Results and the open list: `evidence/epic-2-batch-1-2026-12-31.md`.
+
+## Batch 2A — recovery, upgrades and bounded logging — 1 January 2027
+
+On branch `fix/epic2-batch2a-recovery-logging`, awaiting independent verification; not merged or installed. Adds `coodra queue status|list|inspect|replay`, doctor check 41 for MCP processes left on an old build, and rotation of the service logs. Fixes a stdio MCP server that stayed running after its client disconnected. Criteria, results and open items are in [the Batch 2A evidence](evidence/epic-2-batch-2a-2027-01-01.md); operator steps are in [the guide](../operations-recovery-and-logs.md).

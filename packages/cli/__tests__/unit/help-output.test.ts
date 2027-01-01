@@ -34,6 +34,8 @@ describe('coodra --help (snapshot-locked surface)', () => {
                                       the shell exports for Claude Code.
         status [options]              Print unified project + service state for the
                                       current cwd.
+        queue                         Inspect the local job queue and recover one
+                                      dead-lettered job at a time.
         metrics|roi [options]         Print Coodra ROI / value KPIs (knowledge
                                       captured, reuse, governance, modeled net value)
                                       for this machine.

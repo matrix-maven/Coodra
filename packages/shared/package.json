@@ -12,6 +12,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./log-rotation": {
+      "types": "./dist/log-rotation.d.ts",
+      "import": "./dist/log-rotation.js"
+    },
     "./logger": {
       "types": "./dist/logger.d.ts",
       "import": "./dist/logger.js"

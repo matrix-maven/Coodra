@@ -68,7 +68,8 @@ describe('doctor binary — integration spawn', () => {
     // set (claude hook registration validator + synthetic PreToolUse
     // loop test). 9 → 11 essential, 27 → 30 full. 2026-08-08 added 39
     // (codex hook registration validator, mirroring 28) → 12 essential.
-    expect(parsed.checks).toHaveLength(12);
+    // Check 41 (COOD-125, MCP processes left on an old build) → 13 essential.
+    expect(parsed.checks).toHaveLength(13);
     // The empty-home fixture should land at least check 3 (data.db missing) red.
     const c3 = parsed.checks.find((c) => c.id === 3);
     expect(c3?.status).toBe('red');
@@ -103,7 +104,7 @@ describe('doctor binary — integration spawn', () => {
     // (Phase B). Pre-Phase-B printed a `Summary:` label.
     expect(stdout).toMatch(/\d+ ok\s+·\s+\d+ warn\s+·\s+\d+ fail\s+·\s+\d+ skipped/);
     // The trimmed default surface tells the user how to see the full one.
-    expect(stdout).toMatch(/12 essential checks shown\. Run `coodra doctor --full`/);
+    expect(stdout).toMatch(/13 essential checks shown\. Run `coodra doctor --full`/);
   }, 30_000);
 
   it('--full runs the complete check registry', async () => {
@@ -128,6 +129,6 @@ describe('doctor binary — integration spawn', () => {
     // 3101 no longer exist for anything to check).
     // 37 adds 40 (native-telemetry, COOD-124).
     // Source of truth: packages/cli/src/doctor/registry.ts imports.
-    expect(parsed.checks).toHaveLength(37);
+    expect(parsed.checks).toHaveLength(38);
   }, 30_000);
 });

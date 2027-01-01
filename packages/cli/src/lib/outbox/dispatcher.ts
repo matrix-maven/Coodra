@@ -398,6 +398,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             toolUseId,
             toolInput,
             outcome,
+            ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
           log.debug(
             {
@@ -528,6 +529,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             activeCapabilitiesJson,
             matchedCapability,
             runId,
+            ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
           log.debug(
             {
@@ -680,6 +682,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             resultCount: optionalInteger(payload.resultCount),
             freshnessStatusAtAccess: optionalString(payload.freshnessStatusAtAccess),
             baselineGeneration: optionalInteger(payload.baselineGeneration) ?? 0,
+            ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
           log.debug(
             {
@@ -727,6 +730,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             mode,
             createdByUserId,
             activeCapabilitiesJson,
+            ...(job.sourceTime !== undefined ? { startedAt: job.sourceTime } : {}),
           });
           log.debug(
             { event: 'outbox_dispatch_session_open', jobId: job.id, sessionId, projectId, createdByUserId },
@@ -741,7 +745,11 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           if (typeof projectId !== 'string' || typeof sessionId !== 'string') {
             return PERMANENT('session_close payload missing required fields');
           }
-          await closeRun(deps.db, { projectId, sessionId });
+          await closeRun(deps.db, {
+            projectId,
+            sessionId,
+            ...(job.sourceTime !== undefined ? { endedAt: job.sourceTime } : {}),
+          });
           log.debug(
             { event: 'outbox_dispatch_session_close', jobId: job.id, sessionId, projectId },
             'runs row closed (SessionEnd)',

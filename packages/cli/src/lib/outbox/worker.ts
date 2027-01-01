@@ -92,13 +92,22 @@ export interface OutboxWorkerDeps {
 }
 
 const TICK_MS_DEFAULT = 1_000;
-const LEASE_MS_DEFAULT = 30_000;
+export const LEASE_MS_DEFAULT = 30_000;
+/** Prefix on `last_error` while an operator replay holds a job. */
+export const REPLAY_MARKER = '[replay] ';
+
+/** SQLite returns Unix seconds; Postgres returns a Date. */
+function toDate(value: number | Date): Date {
+  return value instanceof Date ? value : new Date(value * 1000);
+}
 
 interface ClaimedRow {
   readonly id: string;
   readonly queue: string;
   readonly payload: string;
   readonly attempts: number;
+  readonly created_at: number | Date;
+  readonly last_error: string | null;
 }
 
 export class OutboxWorker {
@@ -268,6 +277,8 @@ export class OutboxWorker {
       queue: claimed.queue,
       payload,
       attempts: claimed.attempts,
+      // An operator replay that was interrupted: keep the original time.
+      ...(claimed.last_error?.startsWith(REPLAY_MARKER) === true ? { sourceTime: toDate(claimed.created_at) } : {}),
     };
 
     let outcome: OutboxDispatchOutcome;
@@ -342,7 +353,7 @@ export class OutboxWorker {
            ORDER BY run_after ASC
            LIMIT 1
          )
-         RETURNING id, queue, payload, attempts`,
+         RETURNING id, queue, payload, attempts, created_at, last_error`,
       );
       const rows = stmt.all(nowSec, nowSec, leaseExpirySec, ...(queueFilter ?? [])) as ClaimedRow[];
       return rows[0] ?? null;
@@ -363,7 +374,7 @@ export class OutboxWorker {
            LIMIT 1
            FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, queue, payload, attempts
+         RETURNING id, queue, payload, attempts, created_at, last_error
       `;
       return rows[0] ?? null;
     }
@@ -378,7 +389,7 @@ export class OutboxWorker {
          LIMIT 1
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, queue, payload, attempts
+       RETURNING id, queue, payload, attempts, created_at, last_error
     `;
     return rows[0] ?? null;
   }

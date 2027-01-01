@@ -33,6 +33,8 @@ export interface InsertRunEventRow {
   readonly toolUseId: string;
   readonly toolInput: string;
   readonly outcome: string | null;
+  /** Source time for a recovered job. Omit to stamp the time of the write. */
+  readonly createdAt?: Date;
 }
 
 export async function insertRunEvent(db: DbHandle, row: InsertRunEventRow): Promise<void> {
@@ -58,6 +60,8 @@ export interface InsertMemoryAccessEventRow {
   readonly orgId?: string | null;
   readonly projectId?: string | null;
   readonly runId: string | null;
+  /** Source time for a recovered job. Omit to stamp the time of the write. */
+  readonly createdAt?: Date;
   readonly sessionId?: string | null;
   readonly actorUserId?: string | null;
   readonly agentType?: string | null;
@@ -178,6 +182,8 @@ export interface InsertRunRow {
    * `~/.coodra/config.json::team.clerkUserId` at SessionStart.
    */
   readonly createdByUserId?: string | null;
+  /** Source time for a recovered job. Omit to stamp the time of the write. */
+  readonly startedAt?: Date;
 }
 
 export async function insertRun(db: DbHandle, row: InsertRunRow): Promise<void> {

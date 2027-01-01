@@ -1138,6 +1138,8 @@ function failClosedResultFromWarmCache(
 // ---------------------------------------------------------------------------
 
 export interface RecordPolicyDecisionArgs {
+  /** Source time for a recovered job. Omit to stamp the time of the write. */
+  readonly createdAt?: Date;
   readonly orgId?: string | null;
   /** NOT NULL FK to `projects.id`. Caller must supply. */
   readonly projectId: string;
@@ -1233,6 +1235,7 @@ export async function recordPolicyDecision(
     resultLabelsJson: args.resultLabelsJson ?? null,
     activeCapabilitiesJson: args.activeCapabilitiesJson ?? null,
     matchedCapability: args.matchedCapability ?? null,
+    ...(args.createdAt !== undefined ? { createdAt: args.createdAt } : {}),
   };
 
   if (db.kind === 'sqlite') {
