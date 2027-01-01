@@ -88,7 +88,7 @@ export default async function TeamJoinPage({ searchParams }: { searchParams: Pro
           </Banner>
         ) : null}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+        <div className="split-grid">
           <form action={joinExistingTeamAction} className="card" style={{ padding: 36 }}>
             <h2 className="card__title" style={{ marginBottom: 14 }}>
               Paste your <em>credential bundle</em>

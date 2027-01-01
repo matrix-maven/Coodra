@@ -60,7 +60,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
             with a template.json, or install one below.
           </div>
         ) : (
-          <div className="tpl-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 24 }}>
+          <div className="tpl-grid">
             {templates.map((t) => (
               <div key={`${t.source}:${t.name}`} className="tpl" style={tplStyle}>
                 <div className="tpl__head" style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 20 }}>

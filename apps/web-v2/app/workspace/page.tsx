@@ -238,8 +238,6 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
 }
 
 const svcRow: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1fr 200px 200px 140px',
   gap: 24,
   alignItems: 'center',
   padding: '22px 24px',

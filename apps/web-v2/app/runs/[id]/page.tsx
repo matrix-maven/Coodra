@@ -266,7 +266,6 @@ const summaryGrid: React.CSSProperties = {
 
 const runGrid: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '1fr 380px',
   gap: 32,
   alignItems: 'start',
 };

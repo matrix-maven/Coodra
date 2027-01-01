@@ -127,10 +127,9 @@ const STEPS: ReadonlyArray<{ readonly num: string; readonly label: string }> = [
 function Stepper({ current }: { readonly current: number }) {
   return (
     <div
+      className="step-grid"
       style={{
-        display: 'grid',
-        gridTemplateColumns: `repeat(${STEPS.length}, 1fr)`,
-        gap: 0,
+        ['--steps' as string]: STEPS.length,
         borderTop: '1px solid var(--rule)',
         borderBottom: '1px solid var(--rule)',
         marginBottom: 56,
@@ -188,7 +187,7 @@ function Stepper({ current }: { readonly current: number }) {
 
 function StepOneSupabase() {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Create a <em>Postgres</em> project.
@@ -276,7 +275,7 @@ function StepOneSupabase() {
 function StepTwoConnect({ sp }: { readonly sp: SearchParams }) {
   const verifyStatus = sp.verifyStatus;
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Connect + <em>verify</em>.
@@ -358,7 +357,7 @@ function explainError(sp: SearchParams): string {
 function StepThreeClerk({ sp }: { readonly sp: SearchParams }) {
   const wasVerified = sp.verifyStatus === 'ok';
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Set up <em>Clerk</em>.
@@ -519,7 +518,7 @@ function StepThreeClerk({ sp }: { readonly sp: SearchParams }) {
 
 function StepFourCli({ sp }: { readonly sp: SearchParams }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Run <em>coodra team init</em>.
@@ -650,7 +649,7 @@ CLERK_SECRET_KEY=sk_live_…`}
 
 function StepFiveInvite() {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Invite your <em>team</em>.
@@ -726,7 +725,7 @@ clerk secret key    sk_live_…   (each teammate appends as
 
 function StepSixIntegrations() {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+    <div className="split-grid">
       <div className="card" style={{ padding: 36 }}>
         <h2 className="card__title" style={{ marginBottom: 14 }}>
           Graphify is already <em>wired</em>.

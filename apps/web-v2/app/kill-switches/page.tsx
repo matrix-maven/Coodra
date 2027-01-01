@@ -76,7 +76,7 @@ export default async function KillSwitchesPage({
         ) : null}
         {sp.error !== undefined ? <Banner tone="warn">Error: {sp.error}</Banner> : null}
 
-        <div className="ks-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+        <div className="ks-grid">
           <div className="ks-panel" style={panelStyle}>
             <div className="card__head">
               <h2 className="card__title">

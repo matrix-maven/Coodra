@@ -84,7 +84,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side__project-slug { font-family: var(--mono); font-size: 10px; color: var(--ink-dim); letter-spacing: 0.06em; }
 .side__caret { color: var(--ink-dim); }
 
-.side__nav { padding: 20px 12px; flex: 1; overflow-y: auto; }
+.side__nav {
+  padding: 20px 12px; flex: 1; overflow-y: auto;
+  /* Without these the browser draws its light default track on the dark surface. */
+  scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent;
+}
 .side__group { margin-bottom: 22px; }
 .side__group-label {
   font-family: var(--mono); font-size: 9px; letter-spacing: 0.22em;
@@ -564,6 +568,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .banner--warn { border-color: var(--warn); color: var(--warn); background: var(--warn-glow); }
 .banner--caution { border-color: var(--caution); color: var(--caution); }
 
+/* ---------- Page grids (columns live here so narrow widths can override them) ---------- */
+.split-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 32px; align-items: start; }
+.step-grid { display: grid; grid-template-columns: repeat(var(--steps), 1fr); }
+.mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.run-grid { grid-template-columns: 1fr 380px; }
+
 /* ---------- Skip-to-main a11y ---------- */
 .skip-to-main {
   position: absolute; left: -9999px; top: auto;
@@ -573,12 +583,44 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
-  .app { grid-template-columns: 1fr; }
-  .side { position: relative; height: auto; }
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .dash-grid { grid-template-columns: 1fr; }
-  .head { grid-template-columns: 1fr; }
+  /* minmax(0, …) lets a track shrink below its content beside the sidebar. */
+  .dash-grid, .tpl-grid, .split-grid, .mode-grid, .run-grid { grid-template-columns: minmax(0, 1fr); }
+  /* Long ids and paths wrap, and code blocks scroll, instead of widening the page. */
+  .run-grid { overflow-wrap: anywhere; }
+  .run-grid pre { overflow-x: auto; }
+  .pack-grid { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+  .ks-grid { grid-template-columns: minmax(0, 1fr); }
+  .pack-grid > *, .ks-grid > * { min-width: 0; overflow-wrap: anywhere; }
+  .project-card__head, .project-card__metrics { flex-wrap: wrap; }
+  .project-card__metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .step-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .step-grid > :nth-child(n + 4) { border-top: 1px solid var(--rule); }
+  .svc-row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; }
+  .head { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
   .head__title { font-size: 56px; }
   .screen { padding: 40px 24px 60px; }
   .topbar { padding: 14px 24px; }
+  /* Leaves the breadcrumb on one line beside the sidebar. */
+  .topbar__search { width: 240px; }
+  /* Wide tables scroll inside their card instead of widening the page. */
+  .card:has(> .tbl) { overflow-x: auto; }
+}
+
+/* Beside the sidebar the topbar is tight: the search hint gives way first. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .topbar { gap: 16px; }
+  .crumbs { display: flex; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .crumbs > * { flex-shrink: 0; }
+  .crumbs > strong { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Never narrower than the icon and shortcut, so it cannot spill onto Docs. */
+  .topbar__search { flex: 0 1 200px; min-width: 96px; }
+  .topbar__search > span:not(.topbar__search-key) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar__search > svg, .topbar__search-key { flex-shrink: 0; }
+}
+
+/* The sidebar stays beside the content until there is no room for both. */
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .side { position: relative; height: auto; }
 }

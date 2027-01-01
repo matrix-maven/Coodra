@@ -89,7 +89,7 @@ export default async function WelcomePage() {
           </div>
         ) : null}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20 }}>
+        <div className="mode-grid">
           <ModeCard
             badge="01 · solo"
             title={
