@@ -177,9 +177,14 @@ async function followFile(path: string, io: LogsIO): Promise<void> {
     const watcherFactory = io.watch ?? ((p, listener) => watch(p, { encoding: 'utf8' }, listener));
     watcher = watcherFactory(path, onChange);
 
+    // A read skipped mid-rotation may get no further watch event.
+    const poll = setInterval(onChange, 500);
+    poll.unref();
+
     const close = (signal: NodeJS.Signals): void => {
       if (closed) return;
       closed = true;
+      clearInterval(poll);
       io.writeStderr(`\n${pc.cyan('—')} ${signal} received; closing log follower.\n`);
       try {
         watcher?.close();

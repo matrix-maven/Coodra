@@ -263,48 +263,94 @@ const CONFLICT = PERMANENT('destination conflict: a different record is already 
 /**
  * Inserts ignore a clash on the key, so a job can "succeed" without its work
  * being stored. Read the row back: it must be the same event, or the job is
- * kept. Attribution may have been filled in on either side since capture.
- * A replayed job must also match the content that a live re-check may vary.
+ * kept. Attribution the job has and the row lacks is filled in once verified,
+ * so nothing is dropped with the job.
  */
 function holdsSameWork(
   db: DbHandle,
-  query: { readonly sql: string; readonly key: ReadonlyArray<string> },
+  target: { readonly table: string; readonly column: string; readonly key: ReadonlyArray<string> },
   expected: {
     readonly identity: Readonly<Record<string, unknown>>;
     readonly whenBothKnown?: Readonly<Record<string, unknown>>;
+    readonly attribution?: Readonly<Record<string, string | null>>;
+    readonly verify?: () => boolean;
   },
 ): boolean {
   if (db.kind !== 'sqlite') return true;
-  const stored = db.raw.prepare(query.sql).get(...query.key) as Record<string, unknown> | undefined;
+  const where = target.column
+    .split(',')
+    .map((column) => `${column} = ?`)
+    .join(' AND ');
+  const stored = db.raw.prepare(`SELECT * FROM ${target.table} WHERE ${where}`).get(...target.key) as
+    | Record<string, unknown>
+    | undefined;
   if (stored === undefined) return true;
-  return (
-    Object.entries(expected.identity).every(([column, value]) => (stored[column] ?? null) === (value ?? null)) &&
+  const comparable = (value: unknown): unknown => (typeof value === 'boolean' ? Number(value) : (value ?? null));
+  const same =
+    Object.entries(expected.identity).every(([column, value]) => (stored[column] ?? null) === comparable(value)) &&
     Object.entries(expected.whenBothKnown ?? {}).every(
       ([column, value]) => value == null || stored[column] == null || stored[column] === value,
-    )
-  );
+    );
+  if (!same) return false;
+  const missing: Array<[string, string]> = [];
+  for (const [column, value] of Object.entries(expected.attribution ?? {})) {
+    if (value === null) continue;
+    if (stored[column] == null) missing.push([column, value]);
+    else if (stored[column] !== value) return false;
+  }
+  if (missing.length === 0) return true;
+  if (expected.verify?.() === false) return false;
+  for (const [column, value] of missing) {
+    db.raw
+      .prepare(`UPDATE ${target.table} SET ${column} = ? WHERE ${where} AND ${column} IS NULL`)
+      .run(value, ...target.key);
+  }
+  return true;
 }
 
+/** Attributes without the one value a newer receiver may fill in, in a stable order. */
+function canonicalAttributes(json: unknown): string {
+  const parsed: unknown = typeof json === 'string' ? JSON.parse(json) : {};
+  const entries = Object.entries(isObject(parsed) ? parsed : {}).filter(([key]) => key !== 'app.version');
+  return JSON.stringify(entries.sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** Not part of what happened: assigned on receipt, attributed or enriched later. */
+const NOT_CONTENT = new Set([
+  'id',
+  'orgId',
+  'projectId',
+  'runId',
+  'appVersion',
+  'attributesJson',
+  'contentPolicy',
+  'receivedAt',
+]);
+
 function sameTelemetry(db: DbHandle, row: Parameters<typeof insertNativeTelemetryEvent>[1]): boolean {
+  if (db.kind !== 'sqlite') return true;
+  const stored = db.raw.prepare('SELECT attributes_json FROM native_telemetry_events WHERE id = ?').get(row.id) as
+    | { attributes_json: string | null }
+    | undefined;
+  if (stored === undefined) return true;
+  if (canonicalAttributes(stored.attributes_json ?? '{}') !== canonicalAttributes(row.attributesJson)) return false;
+  const content = Object.entries(row)
+    .filter(([key]) => !NOT_CONTENT.has(key))
+    .map(([key, value]) => [key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), value] as const);
   return holdsSameWork(
     db,
-    { sql: 'SELECT * FROM native_telemetry_events WHERE id = ?', key: [row.id] },
+    { table: 'native_telemetry_events', column: 'id', key: [row.id] },
     {
-      identity: {
-        harness: row.harness,
-        event_name: row.eventName,
-        source_time_unix_nano: row.sourceTimeUnixNano,
-        session_id: row.sessionId,
-      },
-      whenBothKnown: {
-        project_id: row.projectId,
-        run_id: row.runId,
-        input_tokens: row.inputTokens,
-        output_tokens: row.outputTokens,
-        cache_read_tokens: row.cacheReadTokens,
-        cache_creation_tokens: row.cacheCreationTokens,
-        cost_usd_micros: row.costUsdMicros,
-      },
+      identity: Object.fromEntries(content),
+      whenBothKnown: { app_version: row.appVersion },
+      attribution: { project_id: row.projectId, run_id: row.runId },
+      verify: () =>
+        row.runId === null ||
+        db.raw
+          .prepare(
+            'SELECT 1 FROM runs WHERE id = ? AND session_id = ? AND agent_type = ? AND project_id = coalesce(?, project_id)',
+          )
+          .get(row.runId, row.sessionId, row.harness, row.projectId) !== undefined,
     },
   );
 }
@@ -330,84 +376,6 @@ function readResolution(value: unknown): RunIdResolution | null {
 async function resolveRunId(db: DbHandle, resolution: RunIdResolution): Promise<string | null> {
   if (resolution.kind === 'pre_resolved') return resolution.runId;
   return lookupRunId(db, resolution.projectId, resolution.sessionId);
-}
-
-/**
- * COOD-105 rev 1 queued native telemetry as a `run_event` job with
- * `phase = 'telemetry'`. Jobs enqueued before the dedicated table existed
- * may still be pending or dead-lettered after an upgrade; route them to
- * `native_telemetry_events` so they are neither written into `run_events`
- * nor lost. Returns null when the payload is not a legacy telemetry job.
- */
-function legacyTelemetryRow(
-  payload: Record<string, unknown>,
-  runId: string | null,
-): Parameters<typeof insertNativeTelemetryEvent>[1] | null {
-  const rowId = payload.rowId;
-  if (payload.phase !== 'telemetry' || typeof rowId !== 'string' || !rowId.startsWith('native_telemetry_')) return null;
-  if (typeof payload.toolInput !== 'string' || runId === null) return null;
-  let output: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(payload.toolInput);
-    const candidate = isObject(parsed) ? parsed.output : null;
-    if (!isObject(candidate)) return null;
-    output = candidate;
-  } catch {
-    return null;
-  }
-  const attrs = isObject(output.attributes) ? output.attributes : {};
-  const num = (key: string): number | null => optionalInteger(attrs[key]);
-  const str = (key: string): string | null => optionalString(attrs[key]);
-  const nano = output.sourceTimeUnixNano;
-  if (
-    typeof output.projectId !== 'string' ||
-    typeof output.harness !== 'string' ||
-    typeof output.eventName !== 'string' ||
-    typeof nano !== 'string' ||
-    !/^\d{1,20}$/.test(nano) ||
-    typeof output.sessionId !== 'string' ||
-    typeof output.costKind !== 'string'
-  ) {
-    return null;
-  }
-  const costUsd = typeof attrs.cost_usd === 'number' ? Math.round(attrs.cost_usd * 1_000_000) : null;
-  return {
-    id: rowId,
-    projectId: output.projectId,
-    runId,
-    harness: output.harness,
-    source: typeof output.source === 'string' ? output.source : 'otlp_logs',
-    eventName: output.eventName,
-    sourceTimeUnixNano: nano,
-    sourceTimeMs: Number(BigInt(nano) / 1_000_000n),
-    sessionId: output.sessionId,
-    appVersion: str('app.version'),
-    toolUseId: str('tool_use_id'),
-    toolName: str('tool_name'),
-    requestId: str('request_id'),
-    clientRequestId: str('client_request_id'),
-    promptId: str('prompt.id'),
-    agentId: str('agent_id'),
-    parentAgentId: str('parent_agent_id'),
-    model: str('model'),
-    success: typeof attrs.success === 'boolean' ? attrs.success : null,
-    eventSequence: num('event.sequence'),
-    durationMs: num('duration_ms'),
-    statusCode: num('status_code'),
-    attempt: num('attempt'),
-    inputTokens: num('input_tokens'),
-    outputTokens: num('output_tokens'),
-    cacheReadTokens: num('cache_read_tokens'),
-    cacheCreationTokens: num('cache_creation_tokens'),
-    toolInputSizeBytes: num('tool_input_size_bytes'),
-    toolResultSizeBytes: num('tool_result_size_bytes'),
-    costUsdMicros: num('cost_usd_micros') ?? costUsd,
-    costKind: output.costKind,
-    attributesJson: JSON.stringify(attrs),
-    ...(typeof output.receivedAt === 'string' && !Number.isNaN(Date.parse(output.receivedAt))
-      ? { receivedAt: new Date(output.receivedAt) }
-      : {}),
-  };
 }
 
 export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDeps): OutboxDispatchHandler {
@@ -444,18 +412,13 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           ) {
             return PERMANENT('run_event payload missing required fields');
           }
+          // 0.6.0 queued native telemetry as a `run_event` with its own target inside
+          // `toolInput`. Unsupported: refused so the job is kept for diagnosis.
+          if (phase === 'telemetry') {
+            return PERMANENT('unsupported payload version: legacy telemetry run_event job');
+          }
           const outcome = payload.outcome === null || typeof payload.outcome === 'string' ? payload.outcome : null;
           const runId = await resolveRunId(deps.db, resolution);
-          const legacyTelemetry = legacyTelemetryRow(payload, runId);
-          if (legacyTelemetry !== null) {
-            await insertNativeTelemetryEvent(deps.db, legacyTelemetry);
-            if (!sameTelemetry(deps.db, legacyTelemetry)) return CONFLICT;
-            log.debug(
-              { event: 'native_telemetry_legacy_job_rerouted', rowId },
-              'legacy telemetry run_event job rerouted',
-            );
-            return SUCCESS;
-          }
           await insertRunEvent(deps.db, {
             id: rowId,
             runId,
@@ -468,7 +431,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           });
           const sameEvent = holdsSameWork(
             deps.db,
-            { sql: 'SELECT * FROM run_events WHERE id = ?', key: [rowId] },
+            { table: 'run_events', column: 'id', key: [rowId] },
             {
               identity: {
                 phase,
@@ -476,7 +439,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
                 tool_use_id: toolUseId,
                 ...(job.sourceTime !== undefined ? { tool_input: toolInput, outcome } : {}),
               },
-              whenBothKnown: { run_id: runId },
+              attribution: { run_id: runId },
             },
           );
           if (!sameEvent) return CONFLICT;
@@ -620,7 +583,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           });
           const sameDecision = holdsSameWork(
             deps.db,
-            { sql: 'SELECT * FROM policy_decisions WHERE idempotency_key = ?', key: [idempotencyKey] },
+            { table: 'policy_decisions', column: 'idempotency_key', key: [idempotencyKey] },
             {
               identity: {
                 project_id: projectId,
@@ -629,7 +592,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
                   ? { permission_decision: parsedPermissionDecision, agent_type: agentType }
                   : {}),
               },
-              whenBothKnown: { run_id: runId },
+              attribution: { run_id: runId },
             },
           );
           if (!sameDecision) return CONFLICT;
@@ -793,7 +756,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           });
           const sameAccess = holdsSameWork(
             deps.db,
-            { sql: 'SELECT * FROM memory_access_events WHERE id = ?', key: [rowId] },
+            { table: 'memory_access_events', column: 'id', key: [rowId] },
             {
               identity: {
                 channel,
@@ -802,8 +765,19 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
                 trigger_type: triggerType,
                 memory_id: optionalString(payload.memoryId),
                 session_id: optionalString(payload.sessionId),
+                actor_user_id: optionalString(payload.actorUserId),
+                agent_type: optionalString(payload.agentType),
+                run_event_id: optionalString(payload.runEventId),
+                position: optionalInteger(payload.position),
+                bytes: optionalInteger(payload.bytes),
+                latency_ms: optionalInteger(payload.latencyMs),
+                query_hash: optionalString(payload.queryHash),
+                trigger_text_hash: optionalString(payload.triggerTextHash),
+                result_count: optionalInteger(payload.resultCount),
+                freshness_status_at_access: optionalString(payload.freshnessStatusAtAccess),
+                baseline_generation: optionalInteger(payload.baselineGeneration) ?? 0,
               },
-              whenBothKnown: { run_id: runId, project_id: optionalString(payload.projectId) },
+              attribution: { run_id: runId, project_id: optionalString(payload.projectId) },
             },
           );
           if (!sameAccess) return CONFLICT;
@@ -857,7 +831,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           });
           const sameRun = holdsSameWork(
             deps.db,
-            { sql: 'SELECT * FROM runs WHERE project_id = ? AND session_id = ?', key: [projectId, sessionId] },
+            { table: 'runs', column: 'project_id,session_id', key: [projectId, sessionId] },
             { identity: { agent_type: agentType } },
           );
           if (!sameRun) return CONFLICT;

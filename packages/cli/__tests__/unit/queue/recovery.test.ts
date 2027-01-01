@@ -1,6 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { insertRun, migrateSqlite, type SqliteHandle, sqliteSchema } from '@coodra/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -686,5 +688,190 @@ describe('serialized telemetry attributes', () => {
     seed('j', { queue: 'native_telemetry', payload: { ...telemetry('x'), attributesJson } });
     expect(await apply('j')).toMatchObject({ outcome: 'refused', eligibility: 'invalid_payload' });
     expect(count('native_telemetry_events')).toBe(0);
+  });
+});
+
+// Codex recheck of bc260ae — A1-R2, A2-R2 and A5-R2.
+
+const legacyEnvelope = (output: Record<string, unknown>) =>
+  runEvent('native_telemetry_legacy', {
+    phase: 'telemetry',
+    resolution: resolved('run-1'),
+    toolInput: JSON.stringify({
+      output: {
+        projectId: 'p1',
+        harness: 'claude_code',
+        eventName: 'claude_code.tool_result',
+        sourceTimeUnixNano: '1772359200000000000',
+        sessionId: 's1',
+        costKind: 'unavailable',
+        attributes: { input_tokens: 123 },
+        ...output,
+      },
+    }),
+  });
+
+describe('A1-R2 — legacy telemetry envelopes are refused and kept', () => {
+  it.each([
+    ['another project and agent', { projectId: 'p2', harness: 'codex' }],
+    ['a scalar-only project conflict', { projectId: 'p2' }],
+    ['nested attributes', { attributes: { a: { nested: 1 } } }],
+    ['a matching target', {}],
+  ])('refuses an envelope with %s', async (_name, output) => {
+    seed('j', { projectId: 'p1', payload: legacyEnvelope(output) });
+    const before = snapshot();
+    expect(await apply('j')).toMatchObject({ outcome: 'refused', eligibility: 'invalid_payload' });
+    expect(snapshot()).toBe(before);
+    expect(destinationCounts()).toEqual([0, 0]);
+  });
+
+  it('refuses it on the live worker too', async () => {
+    seed('j', { status: 'pending', lastError: null, payload: legacyEnvelope({ projectId: 'p2' }) });
+    await takeOver(0);
+    expect(jobRow('j')).toMatchObject({ status: 'dead' });
+    expect(destinationCounts()).toEqual([0, 0]);
+  });
+});
+
+describe('A2-R2 — only equivalent work consumes a job', () => {
+  const pair = async (first: Record<string, unknown>, second: Record<string, unknown>) => {
+    seed('first', { queue: 'native_telemetry', payload: { ...telemetry('same'), ...first } });
+    seed('second', { queue: 'native_telemetry', payload: { ...telemetry('same'), ...second } });
+    expect((await apply('first')).outcome).toBe('recovered');
+    return apply('second');
+  };
+  const unused = { inputTokens: null, costUsdMicros: null };
+  const used = { inputTokens: 543, costUsdMicros: 12345 };
+
+  it.each([
+    [
+      'tool identity and outcome',
+      { toolUseId: 't1', toolName: 'Write', success: false },
+      { toolUseId: 't2', toolName: 'Read', success: true },
+    ],
+    ['outcome alone', { success: false }, { success: true }],
+    ['request identity', { requestId: 'r1' }, { requestId: 'r2' }],
+    ['usage the stored row lacks', unused, used],
+    ['usage the job lacks', used, unused],
+    ['attributes', { attributesJson: '{"a":1}' }, { attributesJson: '{"a":2}' }],
+  ])('keeps a job that differs in %s', async (_name, first, second) => {
+    expect(await pair(first, second)).toMatchObject({ outcome: 'refused', eligibility: 'conflict' });
+    expect(jobRow('second')).toMatchObject({ status: 'dead' });
+    expect(count('native_telemetry_events')).toBe(1);
+  });
+
+  it('accepts an exact duplicate, with a version filled in or attributes reordered', async () => {
+    const result = await pair(
+      { success: true, attributesJson: '{"a":1,"b":2}' },
+      { success: true, attributesJson: '{"b":2,"app.version":"2.0.0","a":1}', appVersion: '2.0.0' },
+    );
+    expect(result.outcome).toBe('recovered');
+    expect(count('native_telemetry_events')).toBe(1);
+  });
+
+  it('fills in attribution the stored event lacks, once verified', async () => {
+    seed('first', { queue: 'native_telemetry', payload: telemetry('late') });
+    await apply('first');
+    db.raw.prepare('UPDATE native_telemetry_events SET run_id = NULL').run();
+    seed('second', { queue: 'native_telemetry', payload: telemetry('late') });
+    expect((await apply('second')).outcome).toBe('recovered');
+    expect(db.raw.prepare('SELECT run_id, input_tokens FROM native_telemetry_events').all()).toEqual([
+      { run_id: 'run-1', input_tokens: 100 },
+    ]);
+  });
+
+  it('keeps a memory access that differs in what it measured', async () => {
+    const access = (bytes: number) => ({
+      v: 1,
+      rowId: 'm',
+      channel: 'pull',
+      site: 'get_recipe',
+      memoryType: 'recipe',
+      triggerType: 'tool_call',
+      bytes,
+      resolution: resolved('run-1'),
+    });
+    seed('first', { queue: 'memory_access', payload: access(10) });
+    seed('second', { queue: 'memory_access', payload: access(20) });
+    await apply('first');
+    expect(await apply('second')).toMatchObject({ eligibility: 'conflict' });
+  });
+});
+
+describe('A5-R2 — only the current claimant finishes a replay', () => {
+  it('reports and audits one outcome when a worker takes over a slow operator', async () => {
+    seed('j');
+    const result = await apply('j', { beforeAcknowledge: () => takeOver(32_000) });
+    expect(result).toMatchObject({ outcome: 'refused', eligibility: 'not_dead' });
+    expect(auditResults('j')).toEqual(['selected', 'recovered']);
+    expect(count('run_events')).toBe(1);
+  });
+
+  it.each([
+    ['success', { status: 'success' } as const],
+    ['failure', { status: 'transient_failure', error: 'database is locked' } as const],
+  ])('ignores a stale worker %s after another claimant took over', async (_name, late) => {
+    seed('j');
+    await expect(apply('j', crash)).rejects.toThrow();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = new OutboxWorker({
+      db,
+      clock: () => Date.now() + 60_000,
+      dispatchHandler: async () => {
+        await held;
+        return late;
+      },
+    });
+    const first = slow.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The second claimant is still working when the first one answers.
+    let finish: () => void = () => undefined;
+    const working = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const current = new OutboxWorker({
+      db,
+      clock: () => Date.now() + 120_000,
+      dispatchHandler: async (job) => {
+        await working;
+        return createOutboxDispatchHandler({ db })(job);
+      },
+    });
+    const second = current.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await first;
+    expect(jobRow('j')).toMatchObject({ status: 'picked' });
+    expect(auditResults('j')).toEqual(['selected']);
+    finish();
+    await second;
+    await slow.stop();
+    await current.stop();
+    expect(auditResults('j')).toEqual(['selected', 'recovered']);
+  });
+
+  it('finishes once after the replaying process really exits', async () => {
+    seed('j');
+    const script = join(tmp, 'die.mts');
+    const source = (path: string) => fileURLToPath(new URL(`../../../src/lib/${path}`, import.meta.url));
+    writeFileSync(
+      script,
+      `import { openLocalDb } from ${JSON.stringify(source('open-local-db.ts'))};
+       import { replayJob } from ${JSON.stringify(source('queue/recovery.ts'))};
+       const db = await openLocalDb(${JSON.stringify(join(tmp, 'data.db'))}, { loadVecExtension: true });
+       await replayJob(db, 'j', { dryRun: false }, { beforeAcknowledge: () => process.exit(9) });`,
+    );
+    const child = spawnSync(process.execPath, ['--import', 'tsx', script], {
+      cwd: fileURLToPath(new URL('../../..', import.meta.url)),
+      encoding: 'utf8',
+    });
+    expect(child.status, child.stderr).toBe(9);
+    expect(jobRow('j')).toMatchObject({ status: 'picked' });
+    await takeOver();
+    expect(auditResults('j')).toEqual(['selected', 'recovered']);
+    expect(count('run_events')).toBe(1);
   });
 });

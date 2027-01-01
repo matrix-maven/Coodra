@@ -5,6 +5,7 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
+  renameSync,
   truncateSync,
   unlinkSync,
   writeFileSync,
@@ -131,16 +132,22 @@ function rotateIfOversized(activePath: string, settings: LogRotationSettings, no
     archive = `${prefix}-${n}`;
   }
 
+  const recorded = lstatIfPresent(rotationStatePath(activePath)) !== null;
+  const { generation } = readRotationState(activePath);
   try {
     copyFileSync(activePath, archive, fsConstants.COPYFILE_EXCL);
     chmodSync(archive, 0o600);
+    // Odd while the file is being emptied, then the next even number.
+    publishGeneration(activePath, generation + 1);
     truncateSync(activePath, 0);
   } catch (err) {
     // The active file still has everything; drop the partial or duplicate copy.
     removeQuietly(archive);
+    if (recorded) publishGeneration(activePath, generation);
+    else removeQuietly(rotationStatePath(activePath));
     throw err;
   }
-  rememberSeen(activePath);
+  publishGeneration(activePath, generation + 2);
 
   if (!settings.compress || preserve) return archive;
   try {
@@ -153,19 +160,52 @@ function rotateIfOversized(activePath: string, settings: LogRotationSettings, no
   return `${archive}.gz`;
 }
 
-/** Survives restarts. The leading dot keeps it apart from the archives. */
-const statePath = (activePath: string): string => join(dirname(activePath), `.${basename(activePath)}.rotation-state`);
+/**
+ * Beside each managed log: its existence records that rotation has seen the
+ * file, and its number counts rotations so that followers can tell. The leading
+ * dot keeps it apart from the archives. It survives restarts.
+ */
+const rotationStatePath = (activePath: string): string =>
+  join(dirname(activePath), `.${basename(activePath)}.rotation-state`);
+
+/** An odd number older than this was left by a process that died mid-rotation. */
+const STALE_ROTATION_MS = 2000;
+
+/** What followers read. Zero for a file that has never been rotated. */
+export function readRotationState(activePath: string): { readonly generation: number; readonly rotating: boolean } {
+  try {
+    const path = rotationStatePath(activePath);
+    const value = Number(readFileSync(path, 'utf8').trim());
+    if (!Number.isSafeInteger(value) || value < 0) return { generation: 0, rotating: false };
+    const rotating = value % 2 === 1 && Date.now() - lstatSync(path).mtimeMs < STALE_ROTATION_MS;
+    // A stale odd number counts as finished.
+    return { generation: value % 2 === 1 && !rotating ? value + 1 : value, rotating };
+  } catch {
+    return { generation: 0, rotating: false };
+  }
+}
+
+function publishGeneration(activePath: string, generation: number): void {
+  const path = rotationStatePath(activePath);
+  try {
+    removeQuietly(`${path}.tmp`);
+    writeFileSync(`${path}.tmp`, `${generation}\n`, { flag: 'wx', mode: 0o600 });
+    renameSync(`${path}.tmp`, path);
+  } catch {
+    // Followers fall back to comparing content; rotation must still happen.
+  }
+}
 
 function rememberSeen(activePath: string): void {
   try {
-    writeFileSync(statePath(activePath), '1\n', { flag: 'wx', mode: 0o600 });
+    writeFileSync(rotationStatePath(activePath), '0\n', { flag: 'wx', mode: 0o600 });
   } catch {
     // Already recorded, or not writable; a preserved archive also counts as the record.
   }
 }
 
 function seenBefore(activePath: string): boolean {
-  if (lstatIfPresent(statePath(activePath)) !== null) return true;
+  if (lstatIfPresent(rotationStatePath(activePath)) !== null) return true;
   const prefix = `${basename(activePath)}.preserved-`;
   return readdirSync(dirname(activePath)).some((name) => name.startsWith(prefix));
 }

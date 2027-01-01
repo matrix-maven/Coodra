@@ -3,7 +3,7 @@ import { createLogger, type Logger } from '@coodra/shared';
 import { categorizeFailure, describeError } from '@coodra/shared/queue-safety';
 
 import { computeBackoff, MAX_ATTEMPTS_DEFAULT, shouldGiveUp } from './backoff.js';
-import { auditReplay, checkReplayTarget, finalizeReplay } from './replay-guard.js';
+import { checkReplayTarget, finalizeReplay } from './replay-guard.js';
 import type { OutboxDispatchHandler, OutboxDispatchOutcome, OutboxJob } from './types.js';
 
 /**
@@ -275,9 +275,12 @@ export class OutboxWorker {
         'pending_jobs row payload is not valid JSON; marking dead',
       );
       try {
-        await this.#markDead(claimed.id, msg);
         if (replayed && this.#db.kind === 'sqlite') {
-          auditReplay(this.#db, claimed, 'failed', 'invalid_payload');
+          const row = { ...claimed, created_at: Math.floor(toDate(claimed.created_at).getTime() / 1000) };
+          const at = Math.floor(this.#clock() / 1000);
+          finalizeReplay(this.#db, row, { result: 'failed', category: 'invalid_payload', error: msg, at });
+        } else {
+          await this.#markDead(claimed.id, msg);
         }
       } catch (deadErr) {
         const deadMsg = describeError(deadErr);
@@ -363,7 +366,7 @@ export class OutboxWorker {
     const refusal = shaped ? await checkReplayTarget(db, row, payload as Record<string, unknown>) : null;
     if (refusal !== null) {
       const error = `replay refused: ${refusal.eligibility}`;
-      finalizeReplay(db, row, { result: 'refused', category: refusal.eligibility, error, at });
+      if (!finalizeReplay(db, row, { result: 'refused', category: refusal.eligibility, error, at })) return;
       this.#log.warn(
         { event: 'outbox_replay_refused', jobId: row.id, queue: row.queue, reason: refusal.eligibility },
         'interrupted replay is no longer eligible; returned to dead',
@@ -387,7 +390,7 @@ export class OutboxWorker {
       return;
     }
     const category = categorizeFailure(outcome.error);
-    finalizeReplay(db, row, { result: 'failed', category, error: outcome.error, at });
+    if (!finalizeReplay(db, row, { result: 'failed', category, error: outcome.error, at })) return;
     this.#log.warn(
       { event: 'outbox_replay_failed', jobId: row.id, queue: row.queue, category },
       'interrupted replay failed; returned to dead',

@@ -1,12 +1,16 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 
+import { readRotationState } from './log-rotation.js';
+
 /**
  * Follow a log file that may be rotated underneath the reader.
  *
  * Rotation truncates in place, and the file can grow past the old position
- * before the reader looks again, so length alone says nothing. The cursor
- * remembers the first bytes and the bytes just before its position; if either
- * changed, this is new content and reading restarts at the beginning.
+ * before the reader looks again, with the same lines in the same places, so
+ * neither length nor content is proof. Coodra's rotation publishes a counter
+ * beside the log; a change means the file starts over. For a file replaced by
+ * anything else the cursor also compares the first bytes and the bytes just
+ * before its position.
  */
 
 const HEAD_BYTES = 256;
@@ -24,10 +28,12 @@ export class LogCursor {
   #ino = 0;
   #head: Buffer = Buffer.alloc(0);
   #anchor: Buffer = Buffer.alloc(0);
+  #generation: number;
 
   constructor(path: string, offset: number) {
     this.#path = path;
     this.#offset = offset;
+    this.#generation = readRotationState(path).generation;
     this.#withFile((fd, _size, ino) => {
       this.#ino = ino;
       this.#head = readAt(fd, 0, Math.min(HEAD_BYTES, offset));
@@ -40,24 +46,32 @@ export class LogCursor {
     return this.#offset;
   }
 
-  /** Bytes not yet consumed. Empty when there are none or the file is missing. */
+  /** Bytes not yet consumed. Empty when there are none, the file is missing or it is mid-rotation. */
   pending(): Buffer {
-    return (
-      this.#withFile((fd, size, ino) => {
-        const replaced =
-          size < this.#offset ||
-          ino !== this.#ino ||
-          !readAt(fd, 0, this.#head.length).equals(this.#head) ||
-          !readAt(fd, this.#offset - this.#anchor.length, this.#anchor.length).equals(this.#anchor);
-        if (replaced) {
-          this.#offset = 0;
-          this.#ino = ino;
-          this.#head = Buffer.alloc(0);
-          this.#anchor = Buffer.alloc(0);
-        }
-        return readAt(fd, this.#offset, size - this.#offset);
-      }) ?? Buffer.alloc(0)
-    );
+    const empty = Buffer.alloc(0);
+    const before = readRotationState(this.#path);
+    if (before.rotating) return empty;
+    const read = this.#withFile((fd, size, ino) => {
+      const replaced =
+        before.generation !== this.#generation ||
+        size < this.#offset ||
+        ino !== this.#ino ||
+        !readAt(fd, 0, this.#head.length).equals(this.#head) ||
+        !readAt(fd, this.#offset - this.#anchor.length, this.#anchor.length).equals(this.#anchor);
+      const start = replaced ? 0 : this.#offset;
+      return { replaced, ino, data: readAt(fd, start, size - start) };
+    });
+    // A rotation that happened during the read makes it meaningless; look again later.
+    const after = readRotationState(this.#path);
+    if (read === null || after.rotating || after.generation !== before.generation) return empty;
+    if (read.replaced) {
+      this.#offset = 0;
+      this.#ino = read.ino;
+      this.#generation = before.generation;
+      this.#head = empty;
+      this.#anchor = empty;
+    }
+    return read.data;
   }
 
   /** Mark the first `bytes` of the last `pending()` result as delivered. */

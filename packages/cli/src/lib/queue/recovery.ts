@@ -174,10 +174,11 @@ async function applyReplay(
               last_error = CASE WHEN last_error LIKE '[replay] %' THEN last_error
                                 ELSE '${REPLAY_MARKER}' || coalesce(last_error, '') END
         WHERE id = ?
-          AND (status = 'dead' OR (status = 'picked' AND picked_at < ? AND last_error LIKE '[replay] %'))`,
+          AND (status = 'dead' OR (status = 'picked' AND picked_at < ? AND last_error LIKE '[replay] %'))
+        RETURNING attempts`,
     )
-    .run(nowSec, id, leaseExpirySec(options)).changes;
-  if (claimed !== 1) {
+    .get(nowSec, id, leaseExpirySec(options)) as { attempts: number } | undefined;
+  if (claimed === undefined) {
     const current = readRow(db, id);
     const late: Verdict =
       current === null
@@ -190,20 +191,34 @@ async function applyReplay(
       eligibility: late.eligibility,
     };
   }
-  auditReplay(db, row, 'selected', categorizeFailure(row.last_error));
+  // Identifies this claim when finishing it.
+  const claim: Row = { ...row, attempts: claimed.attempts };
+  const takenOver = (): ReplayResult => ({
+    outcome: 'refused',
+    eligibility: 'not_dead',
+    report: {
+      ...view(claim, options),
+      eligibility: 'not_dead',
+      detail: 'Another claimant took over this replay; only its outcome is recorded.',
+      nextAction: `Check \`coodra queue inspect ${id}\`.`,
+    },
+  });
+  auditReplay(db, claim, 'selected', categorizeFailure(row.last_error));
 
   // Recheck after the claim: dependencies may have changed since the first read.
   const recheck = await evaluate(db, row, options);
   if (recheck.eligibility !== 'eligible') {
     const error = `replay refused: ${recheck.eligibility}`;
-    finalizeReplay(db, row, { result: 'refused', category: recheck.eligibility, error, at: nowSec });
+    if (!finalizeReplay(db, claim, { result: 'refused', category: recheck.eligibility, error, at: nowSec })) {
+      return takenOver();
+    }
     return { outcome: 'refused', report: report(row, recheck, options), eligibility: recheck.eligibility };
   }
-  const outcome = await dispatch(db, row);
+  const outcome = await dispatch(db, claim);
 
   if (outcome.status === 'success') {
     await options.beforeAcknowledge?.();
-    finalizeReplay(db, row, { result: 'recovered' });
+    if (!finalizeReplay(db, claim, { result: 'recovered' })) return takenOver();
     return {
       outcome: 'recovered',
       report: {
@@ -216,7 +231,9 @@ async function applyReplay(
   }
 
   const failure = categorizeFailure(outcome.error);
-  finalizeReplay(db, row, { result: 'failed', category: failure, error: outcome.error, at: nowSec });
+  if (!finalizeReplay(db, claim, { result: 'failed', category: failure, error: outcome.error, at: nowSec })) {
+    return takenOver();
+  }
   const after = readRow(db, id) ?? row;
   return { outcome: 'failed', failure, report: report(after, await evaluate(db, after, options), options) };
 }

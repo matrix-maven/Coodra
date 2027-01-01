@@ -145,25 +145,28 @@ export function auditReplay(
 }
 
 /**
- * Finish a claimed replay. The queue change and its audit outcome commit
- * together, so an attempt cannot end without saying how.
+ * Finish a claimed replay. Every claim raises `attempts`, so the value taken at
+ * claim time identifies the claimant: one whose lease was taken over changes
+ * nothing and records nothing. The queue change and its audit outcome commit
+ * together. Returns whether this claimant finished the job.
  */
 export function finalizeReplay(
   db: SqliteHandle,
-  row: ReplayRow,
+  claim: ReplayRow,
   end:
     | { readonly result: 'recovered' }
     | { readonly result: 'failed' | 'refused'; readonly category: string; readonly error: string; readonly at: number },
-): void {
-  db.raw.transaction(() => {
-    if (end.result === 'recovered') {
-      db.raw.prepare('DELETE FROM pending_jobs WHERE id = ?').run(row.id);
-      auditReplay(db, row, 'recovered', 'none');
-      return;
-    }
-    db.raw
-      .prepare("UPDATE pending_jobs SET status = 'dead', failed_at = ?, last_error = ? WHERE id = ?")
-      .run(end.at, end.error, row.id);
-    auditReplay(db, row, end.result, end.category);
+): boolean {
+  const mine = "WHERE id = ? AND status = 'picked' AND attempts = ?";
+  return db.raw.transaction(() => {
+    const changed =
+      end.result === 'recovered'
+        ? db.raw.prepare(`DELETE FROM pending_jobs ${mine}`).run(claim.id, claim.attempts).changes
+        : db.raw
+            .prepare(`UPDATE pending_jobs SET status = 'dead', failed_at = ?, last_error = ? ${mine}`)
+            .run(end.at, end.error, claim.id, claim.attempts).changes;
+    if (changed !== 1) return false;
+    auditReplay(db, claim, end.result, end.result === 'recovered' ? 'none' : end.category);
+    return true;
   })();
 }

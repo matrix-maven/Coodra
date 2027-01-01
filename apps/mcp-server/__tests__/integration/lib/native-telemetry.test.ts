@@ -467,7 +467,7 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
     expect(db.raw.prepare('SELECT id FROM run_events').all()).toEqual([{ id: 'hook' }]);
   });
 
-  it('routes a queued revision-1 telemetry run_event job to the new table', async () => {
+  it('refuses a queued revision-1 telemetry run_event job and keeps it for diagnosis', async () => {
     const output = {
       harness: 'claude_code',
       source: 'otlp_logs',
@@ -495,8 +495,9 @@ describe('native telemetry — HTTP/JSON to durable Run evidence', () => {
       )
       .run(JSON.stringify(payload));
     await drainOutbox(db);
-    expect(events()).toMatchObject([{ id: 'native_telemetry_queued_legacy', tool_use_id: 'tool-9', success: 0 }]);
+    expect(events()).toHaveLength(0);
     expect(db.raw.prepare('SELECT id FROM run_events').all()).toHaveLength(0);
+    expect(db.raw.prepare('SELECT status FROM pending_jobs').all()).toEqual([{ status: 'dead' }]);
   });
 
   it('expires unattached evidence after 24 hours but keeps attached evidence for 7 days', async () => {

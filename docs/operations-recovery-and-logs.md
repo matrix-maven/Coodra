@@ -49,9 +49,11 @@ Exit codes: `0` done; `1` refused or not eligible; `2` the replay was attempted 
 
 Every selection, outcome and refusal is recorded in `audit_events` with `event_type = 'queue.replay'`: job id, time, result (`selected`, `recovered`, `failed`, `refused`), category, queue and attempt count.
 
-If a replay is killed part way, the job stays claimed for 30 seconds. After that a running service finishes it, or you can replay it again. Either way the same checks run again, the record is stored once, and the attempt ends as `recovered`, `refused` or `failed`. A takeover that cannot complete returns the job to dead; it is not retried unchecked.
+If a replay is killed part way, the job stays claimed for 30 seconds. After that a running service finishes it, or you can replay it again. Either way the same checks run again, the record is stored once, and the attempt ends as `recovered`, `refused` or `failed`. A takeover that cannot complete returns the job to dead; it is not retried unchecked. Only the current claimant can finish a job: an operator whose lease was taken over is told so (`not_dead`, exit 1) and records no outcome, even though the record may already be stored.
 
-**Duplicates.** A job whose record already exists is removed only if the stored record is the same work. Otherwise the job is kept as dead with `destination_conflict`. This also applies to jobs the services process normally.
+**Duplicates.** A job whose record already exists is removed only if the stored record is the same work. Otherwise the job is kept as dead with `destination_conflict`. This also applies to jobs the services process normally. A project or Run the job knows and the stored record lacks is filled in first. For telemetry and memory access every recorded value must match, including one that is present on only one side; only attribution and the agent's app version may differ.
+
+**Old telemetry jobs.** `run_event` jobs with `phase: telemetry`, queued by 0.6.0, are no longer supported. They are refused and kept as dead. Like all telemetry jobs, they expire after the telemetry retention period.
 
 **Stored errors.** A job's error holds a fixed phrase and an error code, never the input that caused it. Errors written by 0.6.4 and earlier are left as they are; the CLI and dashboard show only their category.
 
@@ -107,6 +109,6 @@ Put them in `~/.coodra/.env`, then `coodra stop` and `coodra start`. An invalid 
 
 **Failures.** If rotation cannot write (no permission, full disk), the service keeps running, the log stays as it is, and one `log_rotation_failed` line with the system error code is written per hour.
 
-`coodra logs <service>` and the dashboard follow the active file across rotation by comparing its content, not only its length. `coodra db backup --include-logs` includes only active `*.log` files, not archives.
+`coodra logs <service>` and the dashboard follow the active file across rotation using a rotation counter kept in `.<name>.log.rotation-state`. A file replaced by something other than Coodra is detected by comparing content, which cannot see a replacement with the same beginning and the same bytes at the old position. `coodra db backup --include-logs` includes only active `*.log` files, not archives.
 
 **Windows.** The tunnel relay is not used there, so `cloudflared.log` is only reset when a tunnel starts. Rotation of service logs is untested there. The Task Scheduler launcher holds the log open, which is likely to block emptying it; expect the diagnostic above and continued growth.
