@@ -228,3 +228,35 @@ describe('filesystem safety (L4)', () => {
     expect(statSync(rotated).mode & 0o777).toBe(0o600);
   });
 });
+
+describe('A6 — repeated bursts stay within retention', () => {
+  const burst = () => appendFileSync(log, 'x'.repeat(6000));
+
+  it('keeps only history that existed before rotation first ran', () => {
+    burst();
+    rotateLogOnce(log, settings({ maxFiles: 2, maxAgeDays: 1 }), at(0));
+    expect(archives().filter((n) => n.includes('.preserved-'))).toHaveLength(1);
+    for (let minute = 1; minute <= 7; minute++) {
+      burst();
+      rotateLogOnce(log, settings({ maxFiles: 2, maxAgeDays: 1 }), at(minute));
+    }
+    const dated = () => archives().filter((n) => /\.\d{8}T/.test(n) && !n.includes('preserved'));
+    expect(archives().filter((n) => n.includes('.preserved-'))).toHaveLength(1);
+    expect(dated()).toHaveLength(2);
+    // Three days later every new archive has expired; the original history is still there.
+    rotateLogOnce(log, settings({ maxFiles: 2, maxAgeDays: 1 }), new Date(Date.UTC(2026, 0, 13)));
+    expect(dated()).toHaveLength(0);
+    expect(archives().filter((n) => n.includes('.preserved-'))).toHaveLength(1);
+  });
+
+  it('preserves nothing for a log that started small, across restarts', () => {
+    writeFileSync(log, 'small\n');
+    rotateLogOnce(log, settings(), at(0));
+    for (let minute = 1; minute <= 5; minute++) {
+      burst();
+      rotateLogOnce(log, { ...settings() }, at(minute));
+    }
+    expect(archives().filter((n) => n.includes('.preserved-'))).toHaveLength(0);
+    expect(archives().filter((n) => /\.\d{8}T/.test(n))).toHaveLength(3);
+  });
+});

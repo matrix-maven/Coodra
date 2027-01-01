@@ -23,7 +23,7 @@ import {
   startStaleRunsSweeper,
 } from '@coodra/lifecycle';
 import { createLogger } from '@coodra/shared';
-import { startServiceLogRotation, startTunnelLogRotation } from '@coodra/shared/log-rotation';
+import { startServiceLogRotation } from '@coodra/shared/log-rotation';
 
 import { env } from './config/env.js';
 import type { ContextDeps } from './framework/tool-context.js';
@@ -213,7 +213,6 @@ async function main(): Promise<void> {
   // Only the daemon writes to a log file of its own; stdio clients write to their agent.
   if (startHttp) {
     startServiceLogRotation(process.env);
-    startTunnelLogRotation(process.env);
   }
   if (startHttp) {
     const {

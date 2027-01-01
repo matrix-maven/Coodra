@@ -9,8 +9,9 @@ import {
   insertRunEvent,
   lookupRunId,
 } from '@coodra/db';
-import { recordPolicyDecision } from '@coodra/policy';
+import { buildPolicyDecisionIdempotencyKey, recordPolicyDecision } from '@coodra/policy';
 import { createLogger, type Logger } from '@coodra/shared';
+import { describeError } from '@coodra/shared/queue-safety';
 
 import type { OutboxDispatchHandler, OutboxDispatchOutcome } from './types.js';
 
@@ -244,6 +245,70 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Flat JSON object of scalars, which is all the receiver ever writes. */
+function isAttributesJson(value: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return (
+      isObject(parsed) &&
+      Object.values(parsed).every((v) => v === null || ['string', 'number', 'boolean'].includes(typeof v))
+    );
+  } catch {
+    return false;
+  }
+}
+
+const CONFLICT = PERMANENT('destination conflict: a different record is already stored under this id');
+
+/**
+ * Inserts ignore a clash on the key, so a job can "succeed" without its work
+ * being stored. Read the row back: it must be the same event, or the job is
+ * kept. Attribution may have been filled in on either side since capture.
+ * A replayed job must also match the content that a live re-check may vary.
+ */
+function holdsSameWork(
+  db: DbHandle,
+  query: { readonly sql: string; readonly key: ReadonlyArray<string> },
+  expected: {
+    readonly identity: Readonly<Record<string, unknown>>;
+    readonly whenBothKnown?: Readonly<Record<string, unknown>>;
+  },
+): boolean {
+  if (db.kind !== 'sqlite') return true;
+  const stored = db.raw.prepare(query.sql).get(...query.key) as Record<string, unknown> | undefined;
+  if (stored === undefined) return true;
+  return (
+    Object.entries(expected.identity).every(([column, value]) => (stored[column] ?? null) === (value ?? null)) &&
+    Object.entries(expected.whenBothKnown ?? {}).every(
+      ([column, value]) => value == null || stored[column] == null || stored[column] === value,
+    )
+  );
+}
+
+function sameTelemetry(db: DbHandle, row: Parameters<typeof insertNativeTelemetryEvent>[1]): boolean {
+  return holdsSameWork(
+    db,
+    { sql: 'SELECT * FROM native_telemetry_events WHERE id = ?', key: [row.id] },
+    {
+      identity: {
+        harness: row.harness,
+        event_name: row.eventName,
+        source_time_unix_nano: row.sourceTimeUnixNano,
+        session_id: row.sessionId,
+      },
+      whenBothKnown: {
+        project_id: row.projectId,
+        run_id: row.runId,
+        input_tokens: row.inputTokens,
+        output_tokens: row.outputTokens,
+        cache_read_tokens: row.cacheReadTokens,
+        cache_creation_tokens: row.cacheCreationTokens,
+        cost_usd_micros: row.costUsdMicros,
+      },
+    },
+  );
+}
+
 function readResolution(value: unknown): RunIdResolution | null {
   if (!isObject(value)) return null;
   const kind = value.kind;
@@ -357,7 +422,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
       return PERMANENT(`payload not an object for queue=${job.queue}`);
     }
     if (payload.v !== 1) {
-      return PERMANENT(`unsupported payload version ${String(payload.v)} for queue=${job.queue}`);
+      return PERMANENT(`unsupported payload version for queue=${job.queue}`);
     }
 
     try {
@@ -384,6 +449,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           const legacyTelemetry = legacyTelemetryRow(payload, runId);
           if (legacyTelemetry !== null) {
             await insertNativeTelemetryEvent(deps.db, legacyTelemetry);
+            if (!sameTelemetry(deps.db, legacyTelemetry)) return CONFLICT;
             log.debug(
               { event: 'native_telemetry_legacy_job_rerouted', rowId },
               'legacy telemetry run_event job rerouted',
@@ -400,6 +466,20 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             outcome,
             ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
+          const sameEvent = holdsSameWork(
+            deps.db,
+            { sql: 'SELECT * FROM run_events WHERE id = ?', key: [rowId] },
+            {
+              identity: {
+                phase,
+                tool_name: toolName,
+                tool_use_id: toolUseId,
+                ...(job.sourceTime !== undefined ? { tool_input: toolInput, outcome } : {}),
+              },
+              whenBothKnown: { run_id: runId },
+            },
+          );
+          if (!sameEvent) return CONFLICT;
           log.debug(
             {
               event: 'outbox_dispatch_run_event',
@@ -531,6 +611,28 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             runId,
             ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
+          const idempotencyKey = buildPolicyDecisionIdempotencyKey({
+            sessionId,
+            ...(toolUseId !== undefined ? { toolUseId } : {}),
+            toolName,
+            eventType,
+            toolInputSnapshot,
+          });
+          const sameDecision = holdsSameWork(
+            deps.db,
+            { sql: 'SELECT * FROM policy_decisions WHERE idempotency_key = ?', key: [idempotencyKey] },
+            {
+              identity: {
+                project_id: projectId,
+                tool_input_snapshot: toolInputSnapshot,
+                ...(job.sourceTime !== undefined
+                  ? { permission_decision: parsedPermissionDecision, agent_type: agentType }
+                  : {}),
+              },
+              whenBothKnown: { run_id: runId },
+            },
+          );
+          if (!sameDecision) return CONFLICT;
           log.debug(
             {
               event: 'outbox_dispatch_policy_decision',
@@ -586,7 +688,10 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           ) {
             return PERMANENT('native_telemetry payload missing required fields');
           }
-          await insertNativeTelemetryEvent(deps.db, {
+          if (!isAttributesJson(attributesJson)) {
+            return PERMANENT('native_telemetry payload attributes are not a JSON object of scalar values');
+          }
+          const telemetryRow = {
             id: rowId,
             projectId,
             runId,
@@ -631,7 +736,9 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             costKind,
             attributesJson,
             receivedAt,
-          });
+          };
+          await insertNativeTelemetryEvent(deps.db, telemetryRow);
+          if (!sameTelemetry(deps.db, telemetryRow)) return CONFLICT;
           // The Run may have been created between receipt and dispatch.
           if (projectId === null) await attachNativeTelemetryBySession(deps.db, sessionId, harness);
           else if (runId === null) await attachNativeTelemetryToRun(deps.db, projectId, sessionId, harness);
@@ -657,7 +764,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             return PERMANENT('memory_access payload missing required fields');
           }
           if (channel !== 'push' && channel !== 'pull') {
-            return PERMANENT(`memory_access unknown channel ${channel}`);
+            return PERMANENT('memory_access unknown channel');
           }
           const runId = await resolveRunId(deps.db, resolution);
           await insertMemoryAccessEvent(deps.db, {
@@ -684,6 +791,22 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             baselineGeneration: optionalInteger(payload.baselineGeneration) ?? 0,
             ...(job.sourceTime !== undefined ? { createdAt: job.sourceTime } : {}),
           });
+          const sameAccess = holdsSameWork(
+            deps.db,
+            { sql: 'SELECT * FROM memory_access_events WHERE id = ?', key: [rowId] },
+            {
+              identity: {
+                channel,
+                site,
+                memory_type: memoryType,
+                trigger_type: triggerType,
+                memory_id: optionalString(payload.memoryId),
+                session_id: optionalString(payload.sessionId),
+              },
+              whenBothKnown: { run_id: runId, project_id: optionalString(payload.projectId) },
+            },
+          );
+          if (!sameAccess) return CONFLICT;
           log.debug(
             {
               event: 'outbox_dispatch_memory_access',
@@ -732,6 +855,12 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             activeCapabilitiesJson,
             ...(job.sourceTime !== undefined ? { startedAt: job.sourceTime } : {}),
           });
+          const sameRun = holdsSameWork(
+            deps.db,
+            { sql: 'SELECT * FROM runs WHERE project_id = ? AND session_id = ?', key: [projectId, sessionId] },
+            { identity: { agent_type: agentType } },
+          );
+          if (!sameRun) return CONFLICT;
           log.debug(
             { event: 'outbox_dispatch_session_open', jobId: job.id, sessionId, projectId, createdByUserId },
             'runs row dispatched (SessionStart)',
@@ -761,13 +890,12 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           return PERMANENT(`unknown queue '${job.queue}'`);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
       // FK violation on the destination INSERT can be permanent in a sense,
       // but we treat all transport errors as transient — by the time a retry
       // fires (1s later), an in-flight session_open from the same outbox
       // tick may have landed and made the FK satisfied. The maxAttempts
       // give-up is the safety net for genuinely permanent FK issues.
-      return TRANSIENT(msg);
+      return TRANSIENT(describeError(err));
     }
   };
 }

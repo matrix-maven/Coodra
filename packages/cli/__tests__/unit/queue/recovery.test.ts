@@ -389,3 +389,302 @@ describe('coodra queue command (R7)', () => {
     expect((await run('list', undefined, { limit: 'x' })).code).toBe(1);
   });
 });
+
+// Codex QA of b9768b6 — findings A1 to A5 and the serialized-attributes gap.
+
+const resolved = (runId: string | null) => ({ kind: 'pre_resolved', runId });
+const apply = (id: string, options = {}) => replayJob(db, id, { dryRun: false }, options);
+const auditResults = (id: string) =>
+  (
+    db.raw.prepare('SELECT result FROM audit_events WHERE subject_id = ? ORDER BY rowid').all(id) as Array<{
+      result: string;
+    }>
+  ).map((r) => r.result);
+const destinationCounts = () => [count('run_events'), count('native_telemetry_events')];
+const crash = { beforeAcknowledge: () => Promise.reject(new Error('killed')) };
+const takeOver = async (leaseAgeMs = 60_000) => {
+  const worker = new OutboxWorker({
+    db,
+    dispatchHandler: createOutboxDispatchHandler({ db }),
+    queueFilter: AUDIT_QUEUE_KINDS,
+    clock: () => Date.now() + leaseAgeMs,
+  });
+  await worker.tick();
+  await worker.stop();
+};
+
+describe('A1 — replay never writes to another Run', () => {
+  const cases: Array<[string, Seed]> = [
+    ['a p1 job referencing a p2 Run', { projectId: 'p1', payload: runEvent('x', { resolution: resolved('run-2') }) }],
+    ['a job Run that differs from the session Run', { runId: 'run-2', payload: runEvent('x') }],
+    [
+      'telemetry from another harness',
+      { queue: 'native_telemetry', payload: { ...telemetry('x'), harness: 'codex', runId: 'run-1' } },
+    ],
+    [
+      'project-less telemetry that would bind outside the job project',
+      {
+        queue: 'native_telemetry',
+        projectId: 'p1',
+        payload: { ...telemetry('x'), projectId: null, runId: null, harness: 'codex' },
+      },
+    ],
+    [
+      'a job that names a Run its payload leaves unattributed',
+      { runId: 'run-1', payload: runEvent('x', { resolution: resolved(null) }) },
+    ],
+    [
+      'a memory access naming another session',
+      {
+        queue: 'memory_access',
+        payload: {
+          v: 1,
+          rowId: 'm',
+          channel: 'pull',
+          site: 'get_recipe',
+          memoryType: 'recipe',
+          triggerType: 'tool_call',
+          sessionId: 's2',
+          resolution: resolved('run-1'),
+        },
+      },
+    ],
+  ];
+  it.each(cases)('refuses %s and keeps the job', async (_name, over) => {
+    seed('j', over);
+    const before = snapshot();
+    expect(await apply('j')).toMatchObject({ outcome: 'refused', eligibility: 'ownership_mismatch' });
+    expect(snapshot()).toBe(before);
+    expect([...destinationCounts(), count('memory_access_events')]).toEqual([0, 0, 0]);
+  });
+
+  it('checks again when a worker resumes an interrupted replay', async () => {
+    seed('j', { projectId: 'p1', payload: runEvent('x', { resolution: resolved('run-1') }) });
+    await expect(apply('j', crash)).rejects.toThrow('killed');
+    db.raw.prepare('DELETE FROM run_events').run();
+    db.raw.prepare("UPDATE runs SET project_id = 'p2', session_id = 'moved' WHERE id = 'run-1'").run();
+    await takeOver();
+    expect(count('run_events')).toBe(0);
+    expect(jobRow('j')).toMatchObject({ status: 'dead' });
+    expect(auditResults('j')).toEqual(['selected', 'refused']);
+  });
+});
+
+describe('A2 — a conflicting record id does not consume the job', () => {
+  const job = (id: string, over: Record<string, unknown>) =>
+    seed(id, { queue: 'native_telemetry', payload: { ...telemetry('same'), ...over } });
+
+  it('keeps a job whose id is already used by different work', async () => {
+    job('first', {});
+    job('second', { projectId: 'p2', runId: 'run-2', harness: 'codex', inputTokens: 321 });
+    expect((await apply('first')).outcome).toBe('recovered');
+    expect(await apply('second')).toMatchObject({ outcome: 'refused', eligibility: 'conflict' });
+    expect(jobRow('second')).toMatchObject({ status: 'dead' });
+    expect(db.raw.prepare('SELECT input_tokens FROM native_telemetry_events').all()).toEqual([{ input_tokens: 100 }]);
+  });
+
+  it('accepts a duplicate whose attribution was filled in after capture', async () => {
+    job('first', {});
+    job('late', { projectId: null, runId: null });
+    expect((await apply('first')).outcome).toBe('recovered');
+    expect((await apply('late')).outcome).toBe('recovered');
+    expect(count('native_telemetry_events')).toBe(1);
+  });
+
+  it.each([
+    ['run_event', runEvent('dup'), runEvent('dup', { toolName: 'Write' })],
+    ['run_event', runEvent('dup'), runEvent('dup', { toolInput: 'different' })],
+    [
+      'memory_access',
+      {
+        v: 1,
+        rowId: 'm',
+        channel: 'pull',
+        site: 'a',
+        memoryType: 'recipe',
+        triggerType: 't',
+        resolution: resolved(null),
+      },
+      {
+        v: 1,
+        rowId: 'm',
+        channel: 'pull',
+        site: 'b',
+        memoryType: 'recipe',
+        triggerType: 't',
+        resolution: resolved(null),
+      },
+    ],
+    [
+      'session_open',
+      { v: 1, rowId: 'r9', projectId: 'p1', sessionId: 's9', agentType: 'codex', mode: 'solo' },
+      { v: 1, rowId: 'r10', projectId: 'p1', sessionId: 's9', agentType: 'claude_code', mode: 'solo' },
+    ],
+    [
+      'policy_decision',
+      {
+        v: 1,
+        projectId: 'p1',
+        sessionId: 's1',
+        agentType: 'claude_code',
+        eventType: 'PreToolUse',
+        toolName: 'Bash',
+        toolUseId: 'u1',
+        toolInputSnapshot: '{}',
+        permissionDecision: 'allow',
+        reason: 'ok',
+        matchedRuleId: null,
+        resolution: resolved('run-1'),
+      },
+      {
+        v: 1,
+        projectId: 'p1',
+        sessionId: 's1',
+        agentType: 'claude_code',
+        eventType: 'PreToolUse',
+        toolName: 'Bash',
+        toolUseId: 'u1',
+        toolInputSnapshot: '{}',
+        permissionDecision: 'deny',
+        reason: 'no',
+        matchedRuleId: null,
+        resolution: resolved('run-1'),
+      },
+    ],
+  ])('keeps a conflicting %s job', async (queue, first, second) => {
+    seed('first', { queue, payload: first });
+    seed('second', { queue, payload: second });
+    expect((await apply('first')).outcome).toBe('recovered');
+    expect(await apply('second')).toMatchObject({ outcome: 'refused', eligibility: 'conflict' });
+    expect(jobRow('second')).toBeDefined();
+  });
+
+  it('dead-letters a conflicting job on the live worker path', async () => {
+    job('first', {});
+    job('second', { inputTokens: 321 });
+    db.raw.prepare("UPDATE pending_jobs SET status = 'pending', attempts = 0, last_error = NULL").run();
+    await takeOver(0);
+    await takeOver(0);
+    expect(count('native_telemetry_events')).toBe(1);
+    expect(db.raw.prepare('SELECT status FROM pending_jobs').all()).toEqual([{ status: 'dead' }]);
+  });
+});
+
+describe('A3 — a stale close does not close a newer Run', () => {
+  const closeJob = () => seed('c', { queue: 'session_close', payload: { v: 1, projectId: 'p1', sessionId: 's1' } });
+  const run1 = () => db.raw.prepare("SELECT status, ended_at FROM runs WHERE id = 'run-1'").get();
+  const setRun = (startedAt: number, endedAt: number | null) =>
+    db.raw.prepare("UPDATE runs SET started_at = ?, ended_at = ? WHERE id = 'run-1'").run(startedAt, endedAt);
+
+  it.each([
+    ['queued before the Run started', QUEUED_AT + 100, null],
+    ['older than a known end time', QUEUED_AT - 100, QUEUED_AT + 100],
+  ])('refuses a close %s', async (_name, startedAt, endedAt) => {
+    setRun(startedAt, endedAt);
+    closeJob();
+    const before = run1();
+    expect(await apply('c')).toMatchObject({ outcome: 'refused', eligibility: 'superseded' });
+    expect(run1()).toEqual(before);
+  });
+
+  it('checks again when a worker takes over the expired lease', async () => {
+    setRun(QUEUED_AT - 100, null);
+    closeJob();
+    await expect(apply('c', crash)).rejects.toThrow();
+    setRun(QUEUED_AT + 100, null);
+    db.raw.prepare("UPDATE runs SET status = 'in_progress' WHERE id = 'run-1'").run();
+    await takeOver();
+    expect(run1()).toEqual({ status: 'in_progress', ended_at: null });
+    expect(jobRow('c')).toMatchObject({ status: 'dead' });
+  });
+});
+
+describe('A4 — diagnostics never carry job content', () => {
+  const MARKER = 'PRIVATE_MARKER_UNPARSEABLE';
+  const captured = () => {
+    const lines: string[] = [];
+    const log = (obj: unknown) => void lines.push(JSON.stringify(obj));
+    return { lines, logger: { error: log, warn: log, debug: log, info: log, child: () => undefined } as never };
+  };
+
+  it('records only a category and position for unparseable payloads', async () => {
+    seed('bad', { status: 'pending', raw: `${MARKER} {`, lastError: null });
+    const { lines, logger } = captured();
+    const worker = new OutboxWorker({ db, logger, dispatchHandler: createOutboxDispatchHandler({ db }) });
+    await worker.tick();
+    await worker.stop();
+    const stored = JSON.stringify(jobRow('bad'), ['last_error', 'status']);
+    expect(stored).toContain('not valid JSON');
+    expect(`${stored}${lines.join('')}`).not.toContain('PRIVATE');
+    expect((await inspectJob(db, 'bad'))?.failure).toBe('invalid_payload');
+  });
+
+  it.each([
+    [
+      'a database error',
+      () =>
+        Object.assign(new Error(`Failed query: insert params: ${MARKER}`), {
+          cause: { code: 'SQLITE_CONSTRAINT_FOREIGNKEY' },
+        }),
+    ],
+    ['an unknown error', () => new Error(MARKER)],
+  ])('redacts %s thrown by a handler', async (_name, boom) => {
+    seed('j', { status: 'pending', lastError: null });
+    const { lines, logger } = captured();
+    const worker = new OutboxWorker({ db, logger, dispatchHandler: () => Promise.reject(boom()) });
+    await worker.tick();
+    await worker.stop();
+    expect(`${JSON.stringify(jobRow('j'), ['last_error'])}${lines.join('')}`).not.toContain(MARKER);
+  });
+
+  it('does not echo payload values in handler rejections', async () => {
+    for (const payload of [
+      { v: MARKER },
+      { ...runEvent('m'), channel: MARKER, site: 's', memoryType: 't', triggerType: 't' },
+    ]) {
+      const queue = 'v' in payload && payload.v === MARKER ? 'run_event' : 'memory_access';
+      const outcome = await createOutboxDispatchHandler({ db })({ id: 'x', queue, payload, attempts: 1 });
+      expect(JSON.stringify(outcome)).not.toContain(MARKER);
+    }
+  });
+});
+
+describe('A5 — every replay attempt ends in an audit outcome', () => {
+  it('audits the outcome when a worker finishes an interrupted replay', async () => {
+    seed('j');
+    await expect(apply('j', crash)).rejects.toThrow();
+    await takeOver();
+    expect(jobRow('j')).toBeUndefined();
+    expect(count('run_events')).toBe(1);
+    expect(auditResults('j')).toEqual(['selected', 'recovered']);
+  });
+
+  it('returns a failed takeover to dead instead of retrying it unchecked', async () => {
+    seed('j');
+    await expect(apply('j', crash)).rejects.toThrow();
+    const worker = new OutboxWorker({
+      db,
+      dispatchHandler: () => Promise.resolve({ status: 'transient_failure', error: 'database is locked' }),
+      clock: () => Date.now() + 60_000,
+    });
+    await worker.tick();
+    await worker.stop();
+    expect(jobRow('j')).toMatchObject({ status: 'dead' });
+    expect(auditResults('j')).toEqual(['selected', 'failed']);
+  });
+
+  it('audits a refusal for a job that is already gone', async () => {
+    seed('j');
+    await apply('j');
+    await apply('j');
+    expect(auditResults('j')).toEqual(['selected', 'recovered', 'refused']);
+  });
+});
+
+describe('serialized telemetry attributes', () => {
+  it.each(['bad JSON', '[1]', 'null', '{"a":{"nested":1}}'])('refuses attributesJson %s', async (attributesJson) => {
+    seed('j', { queue: 'native_telemetry', payload: { ...telemetry('x'), attributesJson } });
+    expect(await apply('j')).toMatchObject({ outcome: 'refused', eligibility: 'invalid_payload' });
+    expect(count('native_telemetry_events')).toBe(0);
+  });
+});

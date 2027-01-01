@@ -1,6 +1,8 @@
-import { insertAuditEvent, lookupRunId, type SqliteHandle } from '@coodra/db';
+import type { SqliteHandle } from '@coodra/db';
+import { categorizeFailure, describeError, type FailureCategory } from '@coodra/shared/queue-safety';
 
 import { createOutboxDispatchHandler } from '../outbox/dispatcher.js';
+import { auditReplay, checkReplayTarget, finalizeReplay } from '../outbox/replay-guard.js';
 import type { OutboxDispatchOutcome, OutboxJob } from '../outbox/types.js';
 import { AUDIT_QUEUE_KINDS } from '../outbox/types.js';
 import { LEASE_MS_DEFAULT, REPLAY_MARKER } from '../outbox/worker.js';
@@ -19,16 +21,7 @@ export const LIST_LIMIT_MAX = 500;
 /** Queues whose destination writes are idempotent, so a replay is safe. */
 const REPLAYABLE = new Set<string>(AUDIT_QUEUE_KINDS);
 
-export type FailureCategory =
-  | 'none'
-  | 'invalid_payload'
-  | 'unsupported_version'
-  | 'unknown_queue'
-  | 'missing_dependency'
-  | 'constraint_violation'
-  | 'database_busy'
-  | 'storage_error'
-  | 'other';
+export { categorizeFailure, type FailureCategory };
 
 export type Eligibility =
   | 'eligible'
@@ -39,6 +32,7 @@ export type Eligibility =
   | 'missing_dependency'
   | 'ownership_mismatch'
   | 'superseded'
+  | 'conflict'
   | 'rejected';
 
 export interface JobView {
@@ -96,19 +90,6 @@ export interface RecoveryOptions {
   readonly now?: () => number;
   /** Test seam: runs after the destination write and before the job is removed. */
   readonly beforeAcknowledge?: () => void | Promise<void>;
-}
-
-export function categorizeFailure(lastError: string | null): FailureCategory {
-  if (lastError === null || lastError === '') return 'none';
-  const text = lastError.startsWith(REPLAY_MARKER) ? lastError.slice(REPLAY_MARKER.length) : lastError;
-  if (/unsupported payload version/i.test(text)) return 'unsupported_version';
-  if (/unknown queue|wrong_queue/i.test(text)) return 'unknown_queue';
-  if (/payload (not|missing)|not valid JSON|missing required|unknown channel/i.test(text)) return 'invalid_payload';
-  if (/FOREIGN KEY|row not found/i.test(text)) return 'missing_dependency';
-  if (/constraint/i.test(text)) return 'constraint_violation';
-  if (/SQLITE_BUSY|database is locked/i.test(text)) return 'database_busy';
-  if (/SQLITE_FULL|SQLITE_IOERR|SQLITE_READONLY|ENOSPC|EACCES|EPERM/i.test(text)) return 'storage_error';
-  return 'other';
 }
 
 export function queueStatus(db: SqliteHandle, options: RecoveryOptions = {}): QueueStatusRow[] {
@@ -170,14 +151,17 @@ async function applyReplay(
   options: RecoveryOptions = {},
 ): Promise<ReplayResult> {
   const row = readRow(db, id);
-  if (row === null) return { outcome: 'refused', report: null, eligibility: 'not_found' };
+  if (row === null) {
+    if (!args.dryRun) auditReplay(db, { id }, 'refused', 'not_found');
+    return { outcome: 'refused', report: null, eligibility: 'not_found' };
+  }
   const verdict = await evaluate(db, row, options);
 
   if (args.dryRun) {
     return { outcome: 'dry_run', report: report(row, verdict, options) };
   }
   if (verdict.eligibility !== 'eligible') {
-    await audit(db, row, 'refused', verdict.eligibility);
+    auditReplay(db, row, 'refused', verdict.eligibility);
     return { outcome: 'refused', report: report(row, verdict, options), eligibility: verdict.eligibility };
   }
 
@@ -199,25 +183,27 @@ async function applyReplay(
       current === null
         ? { eligibility: 'not_found', detail: 'Another replay already completed this job.' }
         : { eligibility: 'not_dead', detail: 'Another replay or worker holds this job.' };
+    auditReplay(db, row, 'refused', late.eligibility);
     return {
       outcome: 'refused',
       report: current === null ? null : report(current, late, options),
       eligibility: late.eligibility,
     };
   }
-  await audit(db, row, 'selected', categorizeFailure(row.last_error));
+  auditReplay(db, row, 'selected', categorizeFailure(row.last_error));
 
   // Recheck after the claim: dependencies may have changed since the first read.
   const recheck = await evaluate(db, row, options);
-  const outcome: OutboxDispatchOutcome =
-    recheck.eligibility === 'eligible'
-      ? await dispatch(db, row)
-      : { status: 'permanent_failure', error: 'eligibility changed' };
+  if (recheck.eligibility !== 'eligible') {
+    const error = `replay refused: ${recheck.eligibility}`;
+    finalizeReplay(db, row, { result: 'refused', category: recheck.eligibility, error, at: nowSec });
+    return { outcome: 'refused', report: report(row, recheck, options), eligibility: recheck.eligibility };
+  }
+  const outcome = await dispatch(db, row);
 
   if (outcome.status === 'success') {
     await options.beforeAcknowledge?.();
-    db.raw.prepare('DELETE FROM pending_jobs WHERE id = ?').run(id);
-    await audit(db, row, 'recovered', 'none');
+    finalizeReplay(db, row, { result: 'recovered' });
     return {
       outcome: 'recovered',
       report: {
@@ -230,10 +216,7 @@ async function applyReplay(
   }
 
   const failure = categorizeFailure(outcome.error);
-  db.raw
-    .prepare("UPDATE pending_jobs SET status = 'dead', failed_at = ?, last_error = ? WHERE id = ?")
-    .run(nowSec, outcome.error, id);
-  await audit(db, row, 'failed', failure);
+  finalizeReplay(db, row, { result: 'failed', category: failure, error: outcome.error, at: nowSec });
   const after = readRow(db, id) ?? row;
   return { outcome: 'failed', failure, report: report(after, await evaluate(db, after, options), options) };
 }
@@ -338,7 +321,7 @@ async function evaluate(db: SqliteHandle, row: Row, options: RecoveryOptions): P
     return { eligibility: 'invalid_payload', detail: 'The stored payload is not a JSON object.' };
   }
 
-  const association = await checkAssociation(db, row, payload);
+  const association = await checkReplayTarget(db, row, payload);
   if (association !== null) return association;
 
   const trial = await rehearse(db, row);
@@ -347,6 +330,9 @@ async function evaluate(db: SqliteHandle, row: Row, options: RecoveryOptions): P
   if (category === 'invalid_payload' || category === 'unsupported_version') {
     return { eligibility: 'invalid_payload', detail: 'The handler rejects this payload.' };
   }
+  if (category === 'destination_conflict') {
+    return { eligibility: 'conflict', detail: 'A different record is already stored under this id.' };
+  }
   if (category === 'missing_dependency') {
     return { eligibility: 'missing_dependency', detail: 'A record this job refers to does not exist.' };
   }
@@ -354,55 +340,6 @@ async function evaluate(db: SqliteHandle, row: Row, options: RecoveryOptions): P
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
-
-/** The job may only be applied to the project and Run it names. Nothing is inferred from the current directory. */
-async function checkAssociation(db: SqliteHandle, row: Row, payload: Record<string, unknown>): Promise<Verdict | null> {
-  const resolution = (payload.resolution ?? {}) as Record<string, unknown>;
-  const projectId = text(payload.projectId) ?? text(resolution.projectId);
-  const sessionId = text(payload.sessionId) ?? text(resolution.sessionId);
-  const runId = text(payload.runId) ?? text(resolution.runId);
-  const mismatch = (detail: string): Verdict => ({ eligibility: 'ownership_mismatch', detail });
-
-  if (row.project_id !== null && projectId !== null && row.project_id !== projectId) {
-    return mismatch('The job and its payload name different projects.');
-  }
-  if (row.run_id !== null && runId !== null && row.run_id !== runId) {
-    return mismatch('The job and its payload name different Runs.');
-  }
-
-  if (projectId !== null) {
-    const project = db.raw.prepare('SELECT org_id FROM projects WHERE id = ?').get(projectId) as
-      | { org_id: string | null }
-      | undefined;
-    if (project === undefined) return { eligibility: 'missing_dependency', detail: 'The project no longer exists.' };
-    if (row.org_id !== null && project.org_id !== null && row.org_id !== project.org_id) {
-      return mismatch('The job belongs to a different organisation than the project.');
-    }
-  }
-
-  if (runId !== null) {
-    const run = db.raw.prepare('SELECT project_id, session_id FROM runs WHERE id = ?').get(runId) as
-      | { project_id: string | null; session_id: string }
-      | undefined;
-    if (run === undefined) return { eligibility: 'missing_dependency', detail: 'The Run no longer exists.' };
-    if (projectId !== null && run.project_id !== projectId) return mismatch('The Run belongs to another project.');
-    if (sessionId !== null && run.session_id !== sessionId) return mismatch('The Run belongs to another session.');
-  }
-
-  if (row.queue === 'session_close' && projectId !== null && sessionId !== null) {
-    const sessionRun = await lookupRunId(db, projectId, sessionId);
-    if (sessionRun === null) {
-      return { eligibility: 'missing_dependency', detail: 'There is no Run for this session to close.' };
-    }
-    const newer = db.raw
-      .prepare('SELECT 1 FROM run_events WHERE run_id = ? AND created_at > ? LIMIT 1')
-      .get(sessionRun, row.created_at);
-    if (newer !== undefined) {
-      return { eligibility: 'superseded', detail: 'The session was active after this close was queued.' };
-    }
-  }
-  return null;
-}
 
 /** What a successful replay will do, in words that carry no payload content. */
 function describeEffect(db: SqliteHandle, row: Row, payload: Record<string, unknown>): string {
@@ -430,7 +367,7 @@ async function dispatch(db: SqliteHandle, row: Row): Promise<OutboxDispatchOutco
   try {
     return await createOutboxDispatchHandler({ db })(toJob(row));
   } catch (err) {
-    return { status: 'transient_failure', error: err instanceof Error ? err.message : String(err) };
+    return { status: 'transient_failure', error: describeError(err) };
   }
 }
 
@@ -442,22 +379,4 @@ async function rehearse(db: SqliteHandle, row: Row): Promise<OutboxDispatchOutco
     db.raw.exec('ROLLBACK TO queue_rehearsal');
     db.raw.exec('RELEASE queue_rehearsal');
   }
-}
-
-/** Selection, time, outcome and category only. */
-async function audit(
-  db: SqliteHandle,
-  row: Row,
-  result: 'selected' | 'recovered' | 'failed' | 'refused',
-  category: string,
-): Promise<void> {
-  await insertAuditEvent(db, {
-    eventType: 'queue.replay',
-    subjectTable: 'pending_jobs',
-    subjectId: row.id,
-    action: 'replay',
-    result,
-    reason: category,
-    metadata: { queue: row.queue, attempts: row.attempts },
-  });
 }

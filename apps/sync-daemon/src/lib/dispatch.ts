@@ -1,6 +1,7 @@
 import type { OutboxDispatchHandler, OutboxDispatchOutcome, OutboxJob, SyncLookup } from '@coodra/cli/lib/outbox';
 import { type PostgresHandle, postgresSchema, type SqliteHandle, sqliteSchema } from '@coodra/db';
 import { createLogger, type Logger } from '@coodra/shared';
+import { describeError } from '@coodra/shared/queue-safety';
 import { and, eq, sql } from 'drizzle-orm';
 
 /**
@@ -185,16 +186,15 @@ export function createSyncDispatchHandler(deps: CreateSyncDispatchHandlerDeps): 
       }
       return SUCCESS;
     } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : String(cause);
+      const msg = describeError(cause);
       // postgres-js attaches `.code`, `.detail`, `.constraint`, `.table`
       // to the error. Without explicitly logging them, the only visible
       // text is "Failed query: <sql>\nparams: <values>" which never
-      // tells the operator WHY the insert was rejected. Surface the
-      // structured fields so FK violations / NOT NULL / unique-conflict
+      // tells the operator WHY the insert was rejected, and it quotes row
+      // content (as does `.detail`). Surface only the code and constraint
+      // names so FK violations / NOT NULL / unique-conflict
       // diagnoses are obvious in the daemon log.
       const pgCode = cause !== null && typeof cause === 'object' && 'code' in cause ? String(cause.code) : undefined;
-      const pgDetail =
-        cause !== null && typeof cause === 'object' && 'detail' in cause ? String(cause.detail) : undefined;
       const pgConstraint =
         cause !== null && typeof cause === 'object' && 'constraint_name' in cause
           ? String((cause as { constraint_name: unknown }).constraint_name)
@@ -206,7 +206,6 @@ export function createSyncDispatchHandler(deps: CreateSyncDispatchHandlerDeps): 
           table: payload.table,
           err: msg,
           pgCode,
-          pgDetail,
           pgConstraint,
         },
         'sync dispatch threw — treating as transient',

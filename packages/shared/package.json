@@ -12,6 +12,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./log-follow": {
+      "types": "./dist/log-follow.d.ts",
+      "import": "./dist/log-follow.js"
+    },
+    "./queue-safety": {
+      "types": "./dist/queue-safety.d.ts",
+      "import": "./dist/queue-safety.js"
+    },
     "./log-rotation": {
       "types": "./dist/log-rotation.d.ts",
       "import": "./dist/log-rotation.js"

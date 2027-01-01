@@ -20,7 +20,9 @@ import { gzipSync } from 'node:zlib';
  * truncates it in place rather than renaming it. The service rotates its own
  * log with synchronous calls, so none of its own writes can land between the
  * copy and the truncate. A different process appending to the same file could
- * lose lines in that window; Coodra gives each service its own file.
+ * lose lines in that window, so a file must have exactly one writer, and that
+ * writer rotates it. Output from another program goes through `coodra`'s log
+ * relay, which owns the file on its behalf.
  *
  * This module deliberately does not use the logger: a failure to rotate must
  * not write into the file that is failing, recursively.
@@ -46,7 +48,10 @@ const LIMITS = {
   maxAgeDays: { env: 'COODRA_LOG_MAX_AGE_DAYS', min: 1, max: 365 },
 } as const;
 
-/** A file this many times over the limit predates rotation and is never deleted. */
+/**
+ * A file this many times over the limit the first time rotation sees it is
+ * existing history and is never deleted. Later bursts get no such exemption.
+ */
 const PRESERVE_FACTOR = 5;
 const CHECK_INTERVAL_MS = 30_000;
 const DIAGNOSTIC_INTERVAL_MS = 60 * 60 * 1000;
@@ -112,9 +117,13 @@ export function rotateLogOnce(activePath: string, settings: LogRotationSettings,
 function rotateIfOversized(activePath: string, settings: LogRotationSettings, now: Date): string | null {
   const stat = lstatIfPresent(activePath);
   // A link could point anywhere, so it is never copied or truncated.
-  if (stat === null || !stat.isFile() || stat.size < settings.maxBytes) return null;
+  if (stat !== null && !stat.isFile()) return null;
+  if (stat === null || stat.size < settings.maxBytes) {
+    rememberSeen(activePath);
+    return null;
+  }
 
-  const preserve = stat.size > settings.maxBytes * PRESERVE_FACTOR;
+  const preserve = stat.size > settings.maxBytes * PRESERVE_FACTOR && !seenBefore(activePath);
   const stamp = now.toISOString().replace(/[-:.]/g, '');
   const prefix = preserve ? `${activePath}.preserved-${stamp}` : `${activePath}.${stamp}`;
   let archive = prefix;
@@ -131,6 +140,7 @@ function rotateIfOversized(activePath: string, settings: LogRotationSettings, no
     removeQuietly(archive);
     throw err;
   }
+  rememberSeen(activePath);
 
   if (!settings.compress || preserve) return archive;
   try {
@@ -141,6 +151,23 @@ function rotateIfOversized(activePath: string, settings: LogRotationSettings, no
   }
   removeQuietly(archive);
   return `${archive}.gz`;
+}
+
+/** Survives restarts. The leading dot keeps it apart from the archives. */
+const statePath = (activePath: string): string => join(dirname(activePath), `.${basename(activePath)}.rotation-state`);
+
+function rememberSeen(activePath: string): void {
+  try {
+    writeFileSync(statePath(activePath), '1\n', { flag: 'wx', mode: 0o600 });
+  } catch {
+    // Already recorded, or not writable; a preserved archive also counts as the record.
+  }
+}
+
+function seenBefore(activePath: string): boolean {
+  if (lstatIfPresent(statePath(activePath)) !== null) return true;
+  const prefix = `${basename(activePath)}.preserved-`;
+  return readdirSync(dirname(activePath)).some((name) => name.startsWith(prefix));
 }
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -250,13 +277,4 @@ export function startLogRotation(
 export function startServiceLogRotation(env: NodeJS.ProcessEnv = process.env): LogRotationHandle | null {
   const path = env.COODRA_LOG_FILE;
   return path === undefined || path === '' ? null : startLogRotation(path, env);
-}
-
-/**
- * cloudflared runs detached and writes its own log, so the MCP daemon bounds it.
- * It is another process's file: lines written during a rotation can be lost.
- */
-export function startTunnelLogRotation(env: NodeJS.ProcessEnv = process.env): LogRotationHandle | null {
-  const path = env.COODRA_LOG_FILE;
-  return path === undefined || path === '' ? null : startLogRotation(join(dirname(path), 'cloudflared.log'), env);
 }

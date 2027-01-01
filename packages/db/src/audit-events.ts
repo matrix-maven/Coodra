@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { desc, eq } from 'drizzle-orm';
-import type { DbHandle } from './client.js';
+import type { DbHandle, SqliteHandle } from './client.js';
 import { SOLO_ORG_ID } from './ensure-project.js';
 import { postgresSchema, sqliteSchema } from './schema/index.js';
 
@@ -58,9 +58,7 @@ async function latestAuditHash(db: DbHandle, orgId: string): Promise<string | nu
   return rows[0]?.hash ?? null;
 }
 
-export async function insertAuditEvent(db: DbHandle, args: InsertAuditEventArgs): Promise<{ readonly id: string }> {
-  const orgId = args.orgId ?? SOLO_ORG_ID;
-  const prevHash = await latestAuditHash(db, orgId);
+function buildAuditRow(args: InsertAuditEventArgs, orgId: string, prevHash: string | null) {
   const row = {
     id: randomUUID(),
     orgId,
@@ -100,6 +98,12 @@ export async function insertAuditEvent(db: DbHandle, args: InsertAuditEventArgs)
       prevHash,
     }),
   );
+  return row;
+}
+
+export async function insertAuditEvent(db: DbHandle, args: InsertAuditEventArgs): Promise<{ readonly id: string }> {
+  const orgId = args.orgId ?? SOLO_ORG_ID;
+  const row = buildAuditRow(args, orgId, await latestAuditHash(db, orgId));
 
   if (db.kind === 'sqlite') {
     await db.db.insert(sqliteSchema.auditEvents).values(row);
@@ -107,5 +111,21 @@ export async function insertAuditEvent(db: DbHandle, args: InsertAuditEventArgs)
   }
 
   await db.db.insert(postgresSchema.auditEvents).values(row);
+  return { id: row.id };
+}
+
+/** The same record, written without yielding so it can share a SQLite transaction. */
+export function insertAuditEventSync(db: SqliteHandle, args: InsertAuditEventArgs): { readonly id: string } {
+  const orgId = args.orgId ?? SOLO_ORG_ID;
+  const t = sqliteSchema.auditEvents;
+  const latest = db.db
+    .select({ hash: t.hash })
+    .from(t)
+    .where(eq(t.orgId, orgId))
+    .orderBy(desc(t.createdAt))
+    .limit(1)
+    .all();
+  const row = buildAuditRow(args, orgId, latest[0]?.hash ?? null);
+  db.db.insert(t).values(row).run();
   return { id: row.id };
 }

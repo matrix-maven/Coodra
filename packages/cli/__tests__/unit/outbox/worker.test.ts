@@ -217,7 +217,7 @@ describe('OutboxWorker — single-worker behavior', () => {
       await handle.db.select().from(sqliteSchema.pendingJobs).where(eq(sqliteSchema.pendingJobs.id, enq.id))
     )[0];
     expect(row?.status).toBe('pending');
-    expect(row?.lastError).toBe('handler boom');
+    expect(row?.lastError).toBe('unclassified error');
 
     await worker.stop();
     handle.close();
