@@ -72,6 +72,15 @@ describe('app shell layout', () => {
     expect(css).toMatch(/\.topbar__search \{ flex: 0 1 200px; min-width: 96px; \}/);
   });
 
+  it('wraps long project names inside the sidebar at every width', () => {
+    expect(css).toMatch(/\.side__project-name, \.side__project-slug \{ overflow-wrap: anywhere; \}/);
+  });
+
+  it('wraps header buttons and keeps the current breadcrumb readable beside the sidebar', () => {
+    expect(css).toMatch(/\.head__actions \{ flex-wrap: wrap; \}/);
+    expect(css).toMatch(/\.crumbs > strong \{[^}]*min-width: 9ch/);
+  });
+
   it('wraps the service rows to whatever width is left', () => {
     const narrow = media.find((m) => m.maxWidth === 1180)?.body ?? '';
     expect(rule('.svc-row', narrow)).toMatch(/repeat\(auto-fit, minmax\(140px, 1fr\)\)/);

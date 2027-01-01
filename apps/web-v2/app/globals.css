@@ -82,6 +82,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side__project-pill:hover { border-color: var(--accent); }
 .side__project-name { font-size: 14px; font-weight: 500; flex: 1; }
 .side__project-slug { font-family: var(--mono); font-size: 10px; color: var(--ink-dim); letter-spacing: 0.06em; }
+/* A long unbroken project name wraps inside the sidebar instead of covering the page. */
+.side__project-name, .side__project-slug { overflow-wrap: anywhere; }
 .side__caret { color: var(--ink-dim); }
 
 .side__nav {
@@ -599,6 +601,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .svc-row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; }
   .head { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
   .head__title { font-size: 56px; }
+  /* A long label moves buttons to a new line rather than squeezing them. */
+  .head__actions { flex-wrap: wrap; }
   .screen { padding: 40px 24px 60px; }
   .topbar { padding: 14px 24px; }
   /* Leaves the breadcrumb on one line beside the sidebar. */
@@ -612,7 +616,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .topbar { gap: 16px; }
   .crumbs { display: flex; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; }
   .crumbs > * { flex-shrink: 0; }
-  .crumbs > strong { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* The section path gives way first, so the current page stays readable. */
+  .crumbs > span:first-child { flex-shrink: 4; min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs > strong { flex-shrink: 1; min-width: 9ch; overflow: hidden; text-overflow: ellipsis; }
   /* Never narrower than the icon and shortcut, so it cannot spill onto Docs. */
   .topbar__search { flex: 0 1 200px; min-width: 96px; }
   .topbar__search > span:not(.topbar__search-key) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
