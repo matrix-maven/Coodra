@@ -46,11 +46,18 @@ async function states(expectedEntry: string): Promise<Record<number, string>> {
   );
 }
 
+/**
+ * How long to wait after writing a build before a process must read as newer.
+ * Linux derives start times from a boot time in whole seconds, so `ps` can put a
+ * process up to about two seconds early, on top of the two-second window.
+ */
+const AFTER_WRITE_MS = 5000;
+
 describe.skipIf(process.platform === 'win32')('MCP process build state', () => {
   it('reports a process as stale once its build is replaced, and the restarted one as current', async () => {
     const entry = install('one');
     const other = install('two');
-    await sleep(3000);
+    await sleep(AFTER_WRITE_MS);
     const old = start(entry, ['--transport', 'stdio']);
     const elsewhere = start(other);
     await sleep(500);
@@ -58,7 +65,7 @@ describe.skipIf(process.platform === 'win32')('MCP process build state', () => {
 
     await sleep(2500);
     writeFileSync(entry, 'setInterval(() => {}, 1000); // upgraded\n');
-    await sleep(3000);
+    await sleep(AFTER_WRITE_MS);
     const fresh = start(entry, ['--transport', 'stdio']);
     await sleep(500);
     expect(await states(entry)).toEqual({
