@@ -111,4 +111,6 @@ Put them in `~/.coodra/.env`, then `coodra stop` and `coodra start`. An invalid 
 
 `coodra logs <service>` and the dashboard follow the active file across rotation using a rotation counter kept in `.<name>.log.rotation-state`. A file replaced by something other than Coodra is detected by comparing content, which cannot see a replacement with the same beginning and the same bytes at the old position. `coodra db backup --include-logs` includes only active `*.log` files, not archives.
 
+**Tunnel log lines.** The relay writes only whole lines, so cloudflared's stdout and stderr never mix within one and each archive ends at a line end. A line longer than 64 KiB is written as several lines, and a last line without an end gets one when the program exits. A line still being written is lost if the relay itself is force-killed.
+
 **Windows.** The tunnel relay is not used there, so `cloudflared.log` is only reset when a tunnel starts. Rotation of service logs is untested there. The Task Scheduler launcher holds the log open, which is likely to block emptying it; expect the diagnostic above and continued growth.
