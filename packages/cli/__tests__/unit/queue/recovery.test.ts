@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { insertRun, migrateSqlite, type SqliteHandle, sqliteSchema } from '@coodra/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runQueueCommand } from '../../../src/commands/queue.js';
 import { openLocalDb } from '../../../src/lib/open-local-db.js';
@@ -873,5 +873,187 @@ describe('A5-R2 — only the current claimant finishes a replay', () => {
     await takeOver();
     expect(auditResults('j')).toEqual(['selected', 'recovered']);
     expect(count('run_events')).toBe(1);
+  });
+});
+
+// Codex recheck of c7f1c9e — A2-R3.
+
+describe('A2-R3 — a record never combines one project with another project’s Run', () => {
+  const crossProject = () =>
+    ['native_telemetry_events', 'memory_access_events', 'policy_decisions'].flatMap((table) =>
+      db.raw
+        .prepare(
+          `SELECT t.id, t.project_id, t.run_id FROM ${table} t JOIN runs r ON r.id = t.run_id
+           WHERE t.project_id IS NOT NULL AND t.project_id <> r.project_id`,
+        )
+        .all(),
+    );
+  const stored = () => db.raw.prepare('SELECT project_id, run_id FROM native_telemetry_events').all();
+  /** s9 has one Claude Code Run, in p2. s1 gains a second one, so it is ambiguous. */
+  beforeEach(async () => {
+    const run = { agentType: 'claude_code', mode: 'solo' } as const;
+    await insertRun(db, { ...run, id: 'run-9', projectId: 'p2', sessionId: 's9' });
+    await db.db.insert(sqliteSchema.projects).values({ id: 'p3', slug: 'gamma', name: 'gamma', orgId: '__solo__' });
+    await insertRun(db, { ...run, id: 'run-3', projectId: 'p3', sessionId: 's1' });
+  });
+
+  const job = (id: string, projectId: string | null, runId: string | null, sessionId: string, over: Seed = {}) =>
+    seed(id, { queue: 'native_telemetry', payload: { ...telemetry('a'), projectId, runId, sessionId }, ...over });
+
+  it.each(['s9', 's1'])('keeps the second job, project first, session %s', async (session) => {
+    const run = session === 's9' ? 'run-9' : 'run-3';
+    job('a1', 'p1', null, session);
+    job('a2', null, run, session);
+    expect((await apply('a1')).outcome).toBe('recovered');
+    const before = stored();
+    const queued = snapshot();
+    expect(await replayJob(db, 'a2', { dryRun: true })).toMatchObject({ report: { eligibility: 'conflict' } });
+    expect(snapshot()).toBe(queued);
+    expect(await apply('a2')).toMatchObject({ outcome: 'refused', eligibility: 'conflict' });
+    expect(jobRow('a2')).toMatchObject({ status: 'dead' });
+    expect(stored()).toEqual(before);
+    expect(auditResults('a2')).not.toContain('recovered');
+    expect(crossProject()).toEqual([]);
+  });
+
+  it.each(['s9', 's1'])('keeps the second job, Run first, session %s', async (session) => {
+    const run = session === 's9' ? 'run-9' : 'run-3';
+    job('a2', null, run, session);
+    job('a1', 'p1', null, session);
+    expect((await apply('a2')).outcome).toBe('recovered');
+    expect(await apply('a1')).toMatchObject({ outcome: 'refused', eligibility: 'conflict' });
+    expect(stored()).toEqual([{ project_id: session === 's9' ? 'p2' : 'p3', run_id: run }]);
+    expect(crossProject()).toEqual([]);
+  });
+
+  it.each([
+    ['project then Run', ['p2', null], [null, 'run-9']],
+    ['Run then project', [null, 'run-9'], ['p2', null]],
+    ['the same partial job twice', [null, 'run-9'], [null, 'run-9']],
+    ['no evidence then both', [null, null], ['p2', 'run-9']],
+  ] as const)('accepts matching evidence: %s', async (_name, first, second) => {
+    job('a1', first[0], first[1], 's9');
+    job('a2', second[0], second[1], 's9');
+    expect((await apply('a1')).outcome).toBe('recovered');
+    expect((await apply('a2')).outcome).toBe('recovered');
+    expect(stored()).toEqual([{ project_id: 'p2', run_id: 'run-9' }]);
+  });
+
+  it('leaves an ambiguous session unattributed when no job knows anything', async () => {
+    job('a1', null, null, 's1');
+    job('a2', null, null, 's1');
+    await apply('a1');
+    expect((await apply('a2')).outcome).toBe('recovered');
+    expect(stored()).toEqual([{ project_id: null, run_id: null }]);
+  });
+
+  it.each([
+    ['another project', 'p1', 'run-9', 's9'],
+    ['another session', null, 'run-9', 's1'],
+    ['another agent', null, 'run-2', 's1'],
+  ] as const)('refuses a job whose own Run belongs to %s', async (_name, projectId, runId, session) => {
+    job('a1', projectId, runId, session);
+    expect(await apply('a1')).toMatchObject({ outcome: 'refused' });
+    expect(count('native_telemetry_events')).toBe(0);
+  });
+
+  it.each([
+    ['an interrupted replay', { status: 'picked', lastError: '[replay] interrupted' }],
+    ['a live job', { status: 'pending', lastError: null }],
+  ] as const)('holds on a worker processing %s', async (_name, state) => {
+    job('a1', 'p1', null, 's9');
+    await apply('a1');
+    job('a2', null, 'run-9', 's9', state);
+    db.raw.prepare('UPDATE pending_jobs SET picked_at = ?, attempts = 1 WHERE id = ?').run(QUEUED_AT, 'a2');
+    await takeOver(0);
+    expect(jobRow('a2')).toMatchObject({ status: 'dead' });
+    expect(stored()).toEqual([{ project_id: 'p1', run_id: null }]);
+    expect(auditResults('a2')).not.toContain('recovered');
+  });
+
+  it('lets no other writer in between checking and filling in attribution', async () => {
+    job('a1', null, null, 's9', { status: 'pending', lastError: null });
+    const dispatch = createOutboxDispatchHandler({ db });
+    const send = (projectId: string | null, runId: string | null) =>
+      dispatch({
+        id: 'j',
+        queue: 'native_telemetry',
+        attempts: 1,
+        payload: { ...telemetry('a'), projectId, runId, sessionId: 's9' },
+      });
+    await send(null, null);
+    db.raw.prepare('UPDATE native_telemetry_events SET project_id = NULL, run_id = NULL').run();
+    const other = await openLocalDb(join(tmp, 'data.db'), { loadVecExtension: true });
+    other.raw.pragma('busy_timeout = 0');
+    const attempts: string[] = [];
+    const prepare = db.raw.prepare.bind(db.raw);
+    const spy = vi.spyOn(db.raw, 'prepare').mockImplementation(((source: string) => {
+      if (db.raw.inTransaction && source.includes('FROM runs')) {
+        try {
+          other.raw.prepare("UPDATE native_telemetry_events SET project_id = 'p1'").run();
+          attempts.push('wrote');
+        } catch {
+          attempts.push('blocked');
+        }
+      }
+      return prepare(source);
+    }) as typeof db.raw.prepare);
+    // The stored event now has neither, so this job fills in both.
+    await send('p2', 'run-9');
+    spy.mockRestore();
+    other.close();
+    expect(attempts).toEqual(['blocked']);
+    expect(crossProject()).toEqual([]);
+  });
+
+  const access = (projectId: string | null, runId: string | null) => ({
+    v: 1,
+    rowId: 'm',
+    channel: 'pull',
+    site: 'get_recipe',
+    memoryType: 'recipe',
+    triggerType: 'tool_call',
+    ...(projectId === null ? {} : { projectId }),
+    resolution: resolved(runId),
+  });
+
+  it.each([
+    ['project then Run', ['p1', null], [null, 'run-2']],
+    ['Run then project', [null, 'run-2'], ['p1', null]],
+    ['both in one job', [null, null], ['p1', 'run-2']],
+  ] as const)('applies to memory access: %s', async (_name, first, second) => {
+    seed('a1', { queue: 'memory_access', payload: access(first[0], first[1]) });
+    seed('a2', { queue: 'memory_access', payload: access(second[0], second[1]) });
+    expect((await apply('a1')).outcome).toBe('recovered');
+    expect(await apply('a2')).toMatchObject({ outcome: 'refused' });
+    expect(jobRow('a2')).toMatchObject({ status: 'dead' });
+    expect(crossProject()).toEqual([]);
+  });
+
+  it('applies to policy decisions, including on the live worker', async () => {
+    const decision = (runId: string | null) => ({
+      v: 1,
+      projectId: 'p1',
+      sessionId: 's1',
+      agentType: 'claude_code',
+      eventType: 'PreToolUse',
+      toolName: 'Bash',
+      toolUseId: 'u1',
+      toolInputSnapshot: '{}',
+      permissionDecision: 'allow',
+      reason: 'no_rule_matched',
+      resolution: resolved(runId),
+    });
+    const live = { queue: 'policy_decision', status: 'pending', lastError: null } as const;
+    seed('a1', { ...live, payload: decision('run-2') });
+    await takeOver(0);
+    expect(jobRow('a1')).toMatchObject({ status: 'dead' });
+    expect(count('policy_decisions')).toBe(0);
+    seed('a2', { ...live, payload: decision(null) });
+    await takeOver(0);
+    seed('a3', { ...live, payload: decision('run-2') });
+    await takeOver(0);
+    expect(jobRow('a3')).toMatchObject({ status: 'dead' });
+    expect(db.raw.prepare('SELECT run_id FROM policy_decisions').all()).toEqual([{ run_id: null }]);
   });
 });

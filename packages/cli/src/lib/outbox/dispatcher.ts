@@ -260,11 +260,53 @@ function isAttributesJson(value: string): boolean {
 
 const CONFLICT = PERMANENT('destination conflict: a different record is already stored under this id');
 
+const MISATTRIBUTED = PERMANENT('destination conflict: the Run does not belong with this project, session or agent');
+
+interface RunOwner {
+  readonly project_id: string | null;
+  readonly session_id: string;
+  readonly agent_type: string;
+}
+
+const findRun = (db: DbHandle, runId: string): RunOwner | undefined =>
+  db.kind === 'sqlite'
+    ? (db.raw.prepare('SELECT project_id, session_id, agent_type FROM runs WHERE id = ?').get(runId) as
+        | RunOwner
+        | undefined)
+    : undefined;
+
+const known = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
+/** Whether anything known about a record contradicts the Run it names. Nulls contradict nothing. */
+function contradictsRun(
+  run: RunOwner,
+  record: { projectId?: unknown; sessionId?: unknown; harness?: unknown; agentType?: unknown },
+): boolean {
+  return (
+    (known(record.projectId) && run.project_id !== record.projectId) ||
+    (known(record.sessionId) && run.session_id !== record.sessionId) ||
+    // Telemetry binds a Run by its harness exactly; other records tolerate a Run of unknown agent.
+    (known(record.harness) && run.agent_type !== record.harness) ||
+    (known(record.agentType) &&
+      record.agentType !== 'unknown' &&
+      run.agent_type !== 'unknown' &&
+      run.agent_type !== record.agentType)
+  );
+}
+
+/** The project a job names must own the Run it names. Runs never change project. */
+function pairsForeignRun(db: DbHandle, projectId: string | null, runId: string | null): boolean {
+  const run = runId === null ? undefined : findRun(db, runId);
+  return run !== undefined && contradictsRun(run, { projectId });
+}
+
 /**
  * Inserts ignore a clash on the key, so a job can "succeed" without its work
  * being stored. Read the row back: it must be the same event, or the job is
- * kept. Attribution the job has and the row lacks is filled in once verified,
- * so nothing is dropped with the job.
+ * kept. Attribution the job has and the row lacks is filled in, so nothing is
+ * dropped with the job, but only if the record as it would then stand, stored and
+ * incoming values together, is consistent with its Run. The check and the write
+ * share one write transaction.
  */
 function holdsSameWork(
   db: DbHandle,
@@ -273,39 +315,52 @@ function holdsSameWork(
     readonly identity: Readonly<Record<string, unknown>>;
     readonly whenBothKnown?: Readonly<Record<string, unknown>>;
     readonly attribution?: Readonly<Record<string, string | null>>;
-    readonly verify?: () => boolean;
   },
 ): boolean {
   if (db.kind !== 'sqlite') return true;
+  const sqlite = db;
   const where = target.column
     .split(',')
     .map((column) => `${column} = ?`)
     .join(' AND ');
-  const stored = db.raw.prepare(`SELECT * FROM ${target.table} WHERE ${where}`).get(...target.key) as
-    | Record<string, unknown>
-    | undefined;
-  if (stored === undefined) return true;
-  const comparable = (value: unknown): unknown => (typeof value === 'boolean' ? Number(value) : (value ?? null));
-  const same =
-    Object.entries(expected.identity).every(([column, value]) => (stored[column] ?? null) === comparable(value)) &&
-    Object.entries(expected.whenBothKnown ?? {}).every(
-      ([column, value]) => value == null || stored[column] == null || stored[column] === value,
-    );
-  if (!same) return false;
-  const missing: Array<[string, string]> = [];
-  for (const [column, value] of Object.entries(expected.attribution ?? {})) {
-    if (value === null) continue;
-    if (stored[column] == null) missing.push([column, value]);
-    else if (stored[column] !== value) return false;
-  }
-  if (missing.length === 0) return true;
-  if (expected.verify?.() === false) return false;
-  for (const [column, value] of missing) {
-    db.raw
-      .prepare(`UPDATE ${target.table} SET ${column} = ? WHERE ${where} AND ${column} IS NULL`)
-      .run(value, ...target.key);
-  }
-  return true;
+  const compare = (): boolean => {
+    const stored = sqlite.raw.prepare(`SELECT * FROM ${target.table} WHERE ${where}`).get(...target.key) as
+      | Record<string, unknown>
+      | undefined;
+    if (stored === undefined) return true;
+    const comparable = (value: unknown): unknown => (typeof value === 'boolean' ? Number(value) : (value ?? null));
+    const same =
+      Object.entries(expected.identity).every(([column, value]) => (stored[column] ?? null) === comparable(value)) &&
+      Object.entries(expected.whenBothKnown ?? {}).every(
+        ([column, value]) => value == null || stored[column] == null || stored[column] === value,
+      );
+    if (!same) return false;
+    const missing: Array<[string, string]> = [];
+    for (const [column, value] of Object.entries(expected.attribution ?? {})) {
+      if (value === null) continue;
+      if (stored[column] == null) missing.push([column, value]);
+      else if (stored[column] !== value) return false;
+    }
+    if (missing.length === 0) return true;
+    const combined: Record<string, unknown> = { ...stored, ...Object.fromEntries(missing) };
+    if (known(combined.run_id)) {
+      const run = findRun(sqlite, combined.run_id);
+      const record = {
+        projectId: combined.project_id,
+        sessionId: combined.session_id,
+        harness: combined.harness,
+        agentType: combined.agent_type,
+      };
+      if (run === undefined || contradictsRun(run, record)) return false;
+    }
+    for (const [column, value] of missing) {
+      sqlite.raw
+        .prepare(`UPDATE ${target.table} SET ${column} = ? WHERE ${where} AND ${column} IS NULL`)
+        .run(value, ...target.key);
+    }
+    return true;
+  };
+  return sqlite.raw.transaction(compare).immediate();
 }
 
 /** Attributes without the one value a newer receiver may fill in, in a stable order. */
@@ -343,14 +398,7 @@ function sameTelemetry(db: DbHandle, row: Parameters<typeof insertNativeTelemetr
     {
       identity: Object.fromEntries(content),
       whenBothKnown: { app_version: row.appVersion },
-      attribution: { project_id: row.projectId, run_id: row.runId },
-      verify: () =>
-        row.runId === null ||
-        db.raw
-          .prepare(
-            'SELECT 1 FROM runs WHERE id = ? AND session_id = ? AND agent_type = ? AND project_id = coalesce(?, project_id)',
-          )
-          .get(row.runId, row.sessionId, row.harness, row.projectId) !== undefined,
+      attribution: { project_id: row.projectId ?? null, run_id: row.runId ?? null },
     },
   );
 }
@@ -541,6 +589,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
           }
           const parsedPermissionDecision = permissionDecision as 'allow' | 'deny' | 'ask';
           const runId = await resolveRunId(deps.db, resolution);
+          if (pairsForeignRun(deps.db, projectId, runId)) return MISATTRIBUTED;
           const toolUseId = typeof payload.toolUseId === 'string' ? payload.toolUseId : undefined;
           const permissionMode =
             payload.permissionMode === null || typeof payload.permissionMode === 'string'
@@ -700,11 +749,17 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             attributesJson,
             receivedAt,
           };
-          await insertNativeTelemetryEvent(deps.db, telemetryRow);
-          if (!sameTelemetry(deps.db, telemetryRow)) return CONFLICT;
+          const named = runId === null ? undefined : findRun(deps.db, runId);
+          if (named !== undefined && contradictsRun(named, { projectId, sessionId, harness })) return MISATTRIBUTED;
+          // A Run determines its project, so a job that names only the Run is not stored half attributed.
+          const attributed = { ...telemetryRow, projectId: projectId ?? named?.project_id ?? null };
+          await insertNativeTelemetryEvent(deps.db, attributed);
+          if (!sameTelemetry(deps.db, attributed)) return CONFLICT;
           // The Run may have been created between receipt and dispatch.
-          if (projectId === null) await attachNativeTelemetryBySession(deps.db, sessionId, harness);
-          else if (runId === null) await attachNativeTelemetryToRun(deps.db, projectId, sessionId, harness);
+          if (attributed.projectId === null) await attachNativeTelemetryBySession(deps.db, sessionId, harness);
+          else if (runId === null) {
+            await attachNativeTelemetryToRun(deps.db, attributed.projectId, sessionId, harness);
+          }
           log.debug({ event: 'native_telemetry_dispatched', rowId, eventName }, 'native_telemetry row dispatched');
           return SUCCESS;
         }
@@ -730,6 +785,7 @@ export function createOutboxDispatchHandler(deps: CreateOutboxDispatchHandlerDep
             return PERMANENT('memory_access unknown channel');
           }
           const runId = await resolveRunId(deps.db, resolution);
+          if (pairsForeignRun(deps.db, optionalString(payload.projectId), runId)) return MISATTRIBUTED;
           await insertMemoryAccessEvent(deps.db, {
             id: rowId,
             orgId: optionalString(payload.orgId),
