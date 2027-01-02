@@ -1,10 +1,11 @@
+import { categorizeFailure } from '@coodra/shared/queue-safety';
 import { notFound } from 'next/navigation';
 
 import { Topbar } from '@/components/Topbar';
 import { retryQueueAction, retrySingleJobAction } from '@/lib/actions/sync';
 import { resolveDeploymentMode } from '@/lib/deployment-mode';
 import { fmtRelative } from '@/lib/format';
-import { fetchSyncSnapshot } from '@/lib/queries/sync';
+import { DASHBOARD_RETRY_QUEUE, fetchSyncSnapshot } from '@/lib/queries/sync';
 
 export const dynamic = 'force-dynamic';
 
@@ -131,7 +132,7 @@ export default async function SyncPage({ searchParams }: { searchParams: Promise
                       {q.dead}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      {q.dead > 0 ? (
+                      {q.dead > 0 && q.queue === DASHBOARD_RETRY_QUEUE ? (
                         <form action={retryQueueAction} style={{ display: 'inline' }}>
                           <input type="hidden" name="queue" value={q.queue} />
                           <button className="btn btn--sm btn--ghost" type="submit">
@@ -139,7 +140,9 @@ export default async function SyncPage({ searchParams }: { searchParams: Promise
                           </button>
                         </form>
                       ) : (
-                        <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--mono)', fontSize: 10 }}>—</span>
+                        <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--mono)', fontSize: 10 }}>
+                          {q.dead > 0 ? 'coodra queue list --dead' : '—'}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -184,18 +187,24 @@ export default async function SyncPage({ searchParams }: { searchParams: Promise
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {j.lastError ?? '—'}
+                      {j.lastError === null ? '—' : categorizeFailure(j.lastError)}
                     </td>
                     <td className="tbl__mono" style={{ textAlign: 'right' }}>
                       {j.failedAt === null ? '—' : fmtRelative(j.failedAt)}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <form action={retrySingleJobAction} style={{ display: 'inline' }}>
-                        <input type="hidden" name="id" value={j.id} />
-                        <button className="btn btn--sm btn--ghost" type="submit">
-                          Retry
-                        </button>
-                      </form>
+                      {j.queue === DASHBOARD_RETRY_QUEUE ? (
+                        <form action={retrySingleJobAction} style={{ display: 'inline' }}>
+                          <input type="hidden" name="id" value={j.id} />
+                          <button className="btn btn--sm btn--ghost" type="submit">
+                            Retry
+                          </button>
+                        </form>
+                      ) : (
+                        <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--mono)', fontSize: 10 }}>
+                          coodra queue inspect {j.id}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -54,6 +54,8 @@ manifest of generated files.
 | `coodra init` | Register the current project and create `.coodra/` state. |
 | `coodra start` / `coodra stop` / `coodra status` | Run and inspect local services. |
 | `coodra doctor --full` | Run runtime, lifecycle, policy, outbox, and service checks. |
+| `coodra queue status` / `list --dead` | See pending, processing and dead-lettered jobs without their payloads. |
+| `coodra queue replay <id> --dry-run` | Check one dead job, then replay it without the flag. |
 | `coodra agent add/status/repair/remove <agent>` | Manage native plugin wiring for coding agents. |
 | `coodra agents` | Show per-agent wiring status. |
 | `coodra files status` / `coodra files clean` | Inspect or clean generated project files. |
@@ -64,6 +66,8 @@ manifest of generated files.
 | `coodra policy ...` | Manage policy rules and governance catalogs. |
 | `coodra project ...` / `coodra run ...` | Inspect project and run records. |
 | `coodra login`, `coodra invite`, `coodra team ...` | Team identity, invites, setup, and sync flows. |
+
+Recovery, upgrade and log-rotation steps: [operator guide](https://github.com/matrix-maven/Coodra/blob/main/docs/operations-recovery-and-logs.md).
 
 Run `coodra --help` or `coodra <command> --help` for the full command catalog.
 

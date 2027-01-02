@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { findExecutableOnPath } from './executable-discovery.js';
+import { LOG_RELAY_COMMAND } from './log-relay.js';
 import { removeEnvKey, upsertEnvKey } from './team-init/finalize-config.js';
 
 export interface CloudflaredLookup {
@@ -44,6 +45,8 @@ export async function detectCloudflared(): Promise<CloudflaredLookup | null> {
 }
 
 export interface StartQuickTunnelOptions {
+  /** CLI entry that runs the log relay. Defaults to the running one. */
+  readonly relayEntry?: string;
   readonly localPort: number;
   /** Override for tests; defaults to 60_000. */
   readonly timeoutMs?: number;
@@ -102,12 +105,23 @@ export async function startQuickTunnel(options: StartQuickTunnelOptions): Promis
   writeFileSync(options.logPath, '', 'utf8');
   const fd = openSync(options.logPath, 'a');
 
+  const tunnelArgs = ['tunnel', '--url', `http://127.0.0.1:${options.localPort}`, '--no-autoupdate'];
+  // cloudflared's output goes through the log relay, which appends and rotates
+  // the file itself. On Windows stopping the relay would not stop cloudflared,
+  // so there it writes the file directly and the log is only reset at start.
+  const relayEntry = process.platform === 'win32' ? undefined : (options.relayEntry ?? process.argv[1]);
+  const [command, args, out]: [string, string[], 'ignore' | number] =
+    relayEntry === undefined
+      ? ['cloudflared', tunnelArgs, fd]
+      : [
+          process.execPath,
+          [...process.execArgv, relayEntry, LOG_RELAY_COMMAND, options.logPath, 'cloudflared', ...tunnelArgs],
+          'ignore',
+        ];
+
   let child: ChildProcess;
   try {
-    child = spawn('cloudflared', ['tunnel', '--url', `http://127.0.0.1:${options.localPort}`, '--no-autoupdate'], {
-      stdio: ['ignore', fd, fd],
-      detached: true,
-    });
+    child = spawn(command, args, { stdio: ['ignore', out, out], detached: true });
   } catch (err) {
     throw new Error(`cloudflared spawn failed: ${(err as Error).message}`);
   }

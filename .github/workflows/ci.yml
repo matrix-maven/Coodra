@@ -299,6 +299,7 @@ jobs:
 
       - name: Windows-focused unit tests
         run: |
+          pnpm --filter @coodra/shared build
           pnpm --filter @coodra/cli exec vitest run __tests__/unit/executable-discovery.test.ts
           pnpm --filter @coodra/cli exec vitest run __tests__/unit/daemon/task-scheduler.test.ts
           pnpm --filter @coodra/cli exec vitest run __tests__/unit/agents/managed-capabilities.test.ts

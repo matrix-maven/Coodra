@@ -1,7 +1,9 @@
-import type { DbHandle } from '@coodra/db';
+import type { DbHandle, SqliteHandle } from '@coodra/db';
 import { createLogger, type Logger } from '@coodra/shared';
+import { categorizeFailure, describeError } from '@coodra/shared/queue-safety';
 
 import { computeBackoff, MAX_ATTEMPTS_DEFAULT, shouldGiveUp } from './backoff.js';
+import { checkReplayTarget, finalizeReplay } from './replay-guard.js';
 import type { OutboxDispatchHandler, OutboxDispatchOutcome, OutboxJob } from './types.js';
 
 /**
@@ -92,13 +94,25 @@ export interface OutboxWorkerDeps {
 }
 
 const TICK_MS_DEFAULT = 1_000;
-const LEASE_MS_DEFAULT = 30_000;
+export const LEASE_MS_DEFAULT = 30_000;
+/** Prefix on `last_error` while an operator replay holds a job. */
+export const REPLAY_MARKER = '[replay] ';
+
+/** SQLite returns Unix seconds; Postgres returns a Date. */
+function toDate(value: number | Date): Date {
+  return value instanceof Date ? value : new Date(value * 1000);
+}
 
 interface ClaimedRow {
   readonly id: string;
   readonly queue: string;
   readonly payload: string;
   readonly attempts: number;
+  readonly created_at: number | Date;
+  readonly last_error: string | null;
+  readonly org_id: string | null;
+  readonly project_id: string | null;
+  readonly run_id: string | null;
 }
 
 export class OutboxWorker {
@@ -215,7 +229,7 @@ export class OutboxWorker {
     try {
       claimed = await this.#claim();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = describeError(err);
       this.#log.error({ event: 'outbox_claim_failed', err: msg }, 'pending_jobs claim threw; will retry next tick');
       return;
     }
@@ -236,7 +250,7 @@ export class OutboxWorker {
       try {
         await this.#markDead(claimed.id, errMsg);
       } catch (deadErr) {
-        const deadMsg = deadErr instanceof Error ? deadErr.message : String(deadErr);
+        const deadMsg = describeError(deadErr);
         this.#log.error(
           { event: 'outbox_mark_dead_failed', jobId: claimed.id, err: deadMsg },
           'mark-dead threw after wrong-queue assertion',
@@ -245,20 +259,44 @@ export class OutboxWorker {
       return;
     }
 
+    // An operator replay that was interrupted. It gets the operator's checks
+    // again, ends in `recovered` or back in `dead`, and is never retried unchecked.
+    const replayed = claimed.last_error?.startsWith(REPLAY_MARKER) === true;
+
     let payload: unknown;
     try {
       payload = JSON.parse(claimed.payload);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      // The parser quotes the input; keep only where it stopped.
+      const position = /position (\d+)/.exec(err instanceof Error ? err.message : '')?.[1] ?? 'unknown';
+      const msg = `payload not valid JSON (position ${position})`;
       this.#log.error(
         { event: 'outbox_payload_invalid_json', jobId: claimed.id, err: msg },
         'pending_jobs row payload is not valid JSON; marking dead',
       );
       try {
-        await this.#markDead(claimed.id, `payload not valid JSON: ${msg}`);
+        if (replayed && this.#db.kind === 'sqlite') {
+          const row = { ...claimed, created_at: Math.floor(toDate(claimed.created_at).getTime() / 1000) };
+          const at = Math.floor(this.#clock() / 1000);
+          finalizeReplay(this.#db, row, { result: 'failed', category: 'invalid_payload', error: msg, at });
+        } else {
+          await this.#markDead(claimed.id, msg);
+        }
       } catch (deadErr) {
-        const deadMsg = deadErr instanceof Error ? deadErr.message : String(deadErr);
+        const deadMsg = describeError(deadErr);
         this.#log.error({ event: 'outbox_mark_dead_failed', jobId: claimed.id, err: deadMsg }, 'mark-dead threw');
+      }
+      return;
+    }
+
+    if (replayed && this.#db.kind === 'sqlite') {
+      try {
+        await this.#finishReplay(this.#db, claimed, payload);
+      } catch (err) {
+        this.#log.error(
+          { event: 'outbox_replay_takeover_failed', jobId: claimed.id, err: describeError(err) },
+          'interrupted replay could not be finished; it will be claimed again when the lease expires',
+        );
       }
       return;
     }
@@ -274,8 +312,7 @@ export class OutboxWorker {
     try {
       outcome = await this.#dispatchHandler(job);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      outcome = { status: 'transient_failure', error: msg };
+      outcome = { status: 'transient_failure', error: describeError(err) };
     }
 
     try {
@@ -313,12 +350,51 @@ export class OutboxWorker {
         'job scheduled for retry',
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = describeError(err);
       this.#log.error(
         { event: 'outbox_post_dispatch_update_failed', jobId: job.id, err: msg },
         'failed to update pending_jobs row after dispatch outcome',
       );
     }
+  }
+
+  async #finishReplay(db: SqliteHandle, claimed: ClaimedRow, payload: unknown): Promise<void> {
+    const createdAt = toDate(claimed.created_at);
+    const row = { ...claimed, created_at: Math.floor(createdAt.getTime() / 1000) };
+    const at = Math.floor(this.#clock() / 1000);
+    const shaped = payload !== null && typeof payload === 'object' && !Array.isArray(payload);
+    const refusal = shaped ? await checkReplayTarget(db, row, payload as Record<string, unknown>) : null;
+    if (refusal !== null) {
+      const error = `replay refused: ${refusal.eligibility}`;
+      if (!finalizeReplay(db, row, { result: 'refused', category: refusal.eligibility, error, at })) return;
+      this.#log.warn(
+        { event: 'outbox_replay_refused', jobId: row.id, queue: row.queue, reason: refusal.eligibility },
+        'interrupted replay is no longer eligible; returned to dead',
+      );
+      return;
+    }
+    let outcome: OutboxDispatchOutcome;
+    try {
+      outcome = await this.#dispatchHandler({
+        id: row.id,
+        queue: row.queue,
+        payload,
+        attempts: row.attempts,
+        sourceTime: createdAt,
+      });
+    } catch (err) {
+      outcome = { status: 'transient_failure', error: describeError(err) };
+    }
+    if (outcome.status === 'success') {
+      finalizeReplay(db, row, { result: 'recovered' });
+      return;
+    }
+    const category = categorizeFailure(outcome.error);
+    if (!finalizeReplay(db, row, { result: 'failed', category, error: outcome.error, at })) return;
+    this.#log.warn(
+      { event: 'outbox_replay_failed', jobId: row.id, queue: row.queue, category },
+      'interrupted replay failed; returned to dead',
+    );
   }
 
   async #claim(): Promise<ClaimedRow | null> {
@@ -342,7 +418,7 @@ export class OutboxWorker {
            ORDER BY run_after ASC
            LIMIT 1
          )
-         RETURNING id, queue, payload, attempts`,
+         RETURNING id, queue, payload, attempts, created_at, last_error, org_id, project_id, run_id`,
       );
       const rows = stmt.all(nowSec, nowSec, leaseExpirySec, ...(queueFilter ?? [])) as ClaimedRow[];
       return rows[0] ?? null;
@@ -363,7 +439,7 @@ export class OutboxWorker {
            LIMIT 1
            FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, queue, payload, attempts
+         RETURNING id, queue, payload, attempts, created_at, last_error, org_id, project_id, run_id
       `;
       return rows[0] ?? null;
     }
@@ -378,7 +454,7 @@ export class OutboxWorker {
          LIMIT 1
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, queue, payload, attempts
+       RETURNING id, queue, payload, attempts, created_at, last_error, org_id, project_id, run_id
     `;
     return rows[0] ?? null;
   }

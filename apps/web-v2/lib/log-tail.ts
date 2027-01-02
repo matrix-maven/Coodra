@@ -1,6 +1,7 @@
 import { closeSync, type FSWatcher, openSync, readSync, statSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { LogCursor } from '@coodra/shared/log-follow';
 
 /**
  * `apps/web/lib/log-tail.ts` — server-only helpers for the M04 Phase 2
@@ -13,10 +14,8 @@ import { join } from 'node:path';
  * in 16KB chunks, count newlines until `n` are seen, slice off the
  * last partial line, and return the joined slice.
  *
- * `tailFromOffset(path, fromOffset)` is the SSE workhorse — given a
- * starting byte offset, returns the new lines appended since then
- * plus the new offset to resume from. Pair with `fs.watch` for
- * push-style notification of file changes.
+ * `watchTail(opts)` is the SSE workhorse: from a starting byte offset it
+ * delivers new lines, restarting at the top when the file is rotated.
  *
  * Service whitelist + log path mapping is centralised in
  * `LOG_FILES`. Only files in this map are reachable from the web UI;
@@ -86,45 +85,18 @@ export function readLastLines(path: string, n: number): ReadLastLinesResult {
   }
 }
 
-export interface TailFromOffsetResult {
-  readonly lines: ReadonlyArray<string>;
-  readonly newOffset: number;
-}
-
-export function tailFromOffset(path: string, fromOffset: number): TailFromOffsetResult {
-  let size = 0;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return { lines: [], newOffset: fromOffset };
-  }
-  if (size <= fromOffset) {
-    // Either no growth, or the file was rotated/truncated. Reset to
-    // current size so we don't re-emit historical content on a file
-    // shrink (rotation).
-    return { lines: [], newOffset: size };
-  }
-  const length = size - fromOffset;
-  const buf = Buffer.alloc(length);
-  const fd = openSync(path, 'r');
-  try {
-    readSync(fd, buf, 0, length, fromOffset);
-  } finally {
-    closeSync(fd);
-  }
-  const text = buf.toString('utf8');
-  // Last line may be partial (no trailing \n yet). Drop everything
-  // after the last \n and rewind newOffset accordingly so the next
-  // poll picks up the rest.
-  const lastNewline = text.lastIndexOf('\n');
-  if (lastNewline < 0) {
-    // No complete line yet — wait for more data.
-    return { lines: [], newOffset: fromOffset };
-  }
-  const completeText = text.slice(0, lastNewline);
-  const lines = completeText.split('\n').filter((l) => l.length > 0);
-  const newOffset = fromOffset + Buffer.byteLength(text.slice(0, lastNewline + 1), 'utf8');
-  return { lines, newOffset };
+/** Complete new lines at the cursor; a partial last line waits for the next read. */
+function takeLines(cursor: LogCursor): string[] {
+  const data = cursor.pending();
+  const end = data.lastIndexOf('\n');
+  if (end < 0) return [];
+  const lines = data
+    .subarray(0, end)
+    .toString('utf8')
+    .split('\n')
+    .filter((line) => line.length > 0);
+  cursor.consume(data, end + 1);
+  return lines;
 }
 
 /**
@@ -143,7 +115,7 @@ export interface WatchOptions {
 }
 
 export function watchTail(opts: WatchOptions): () => void {
-  let offset = opts.fromOffset;
+  const cursor = new LogCursor(opts.path, opts.fromOffset);
   let watcher: FSWatcher | null = null;
   let pollTimer: NodeJS.Timeout | null = null;
   let closed = false;
@@ -151,9 +123,8 @@ export function watchTail(opts: WatchOptions): () => void {
 
   function pump() {
     if (closed) return;
-    const { lines, newOffset } = tailFromOffset(opts.path, offset);
-    offset = newOffset;
-    if (lines.length > 0) opts.onLines(lines, newOffset);
+    const lines = takeLines(cursor);
+    if (lines.length > 0) opts.onLines(lines, cursor.offset);
   }
 
   try {
@@ -169,7 +140,7 @@ export function watchTail(opts: WatchOptions): () => void {
   }
 
   // Always run a low-frequency safety poll so missed fs.watch events
-  // (and the rotation/truncate detection in tailFromOffset) eventually
+  // (and the rotation detection in LogCursor) eventually
   // surface.
   pollTimer = setInterval(pump, opts.pollMs ?? 1500);
 

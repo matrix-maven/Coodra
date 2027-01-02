@@ -42,6 +42,8 @@ describe('buildProgram — full surface (post-S8)', () => {
       'pause',
       'policy',
       'project',
+      // COOD-125 — queue inspection and selective replay.
+      'queue',
       'recipe',
       'resume',
       'run',

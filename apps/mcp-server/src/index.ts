@@ -23,6 +23,7 @@ import {
   startStaleRunsSweeper,
 } from '@coodra/lifecycle';
 import { createLogger } from '@coodra/shared';
+import { startServiceLogRotation } from '@coodra/shared/log-rotation';
 
 import { env } from './config/env.js';
 import type { ContextDeps } from './framework/tool-context.js';
@@ -209,6 +210,10 @@ async function main(): Promise<void> {
   let httpHandle: HttpTransportHandle | null = null;
   let telemetryMaintenance: NodeJS.Timeout | undefined;
   let telemetryMaintenanceInFlight: Promise<unknown> = Promise.resolve();
+  // Only the daemon writes to a log file of its own; stdio clients write to their agent.
+  if (startHttp) {
+    startServiceLogRotation(process.env);
+  }
   if (startHttp) {
     const {
       createNativeTelemetryReceiver,
@@ -307,7 +312,7 @@ async function main(): Promise<void> {
     });
   }
 
-  const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+  const shutdown = async (signal: NodeJS.Signals | 'stdin_closed'): Promise<void> => {
     bootLogger.info({ event: 'shutdown_signal', signal }, 'shutting down');
     clearInterval(telemetryMaintenance);
     await telemetryMaintenanceInFlight;
@@ -434,6 +439,13 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => {
     void shutdown('SIGTERM');
   });
+  // A stdio server belongs to one client. When the client closes the pipe, exit,
+  // so closed and restarted agents do not leave processes on an old build.
+  if (stdioHandle && !startHttp) {
+    process.stdin.once('end', () => {
+      void shutdown('stdin_closed');
+    });
+  }
 }
 
 /**

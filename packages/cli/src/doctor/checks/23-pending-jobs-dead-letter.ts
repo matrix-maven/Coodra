@@ -56,10 +56,8 @@ export const pendingJobsDeadLetterCheck: Check = {
           status: 'red',
           detail: `dead-letter escalated to RED: ${reason}`,
           remediation:
-            'Inspect dead rows: `sqlite3 <coodra-home>/data.db "SELECT id, queue, attempts, last_error FROM pending_jobs WHERE status=\'dead\'"`. ' +
-            'Each dead row carries `last_error` from the final attempt — common causes: payload schema drift (programming bug), FK pointing at a deleted runs row. ' +
-            "Manual remediation: fix the root cause, then `DELETE FROM pending_jobs WHERE status='dead'`. " +
-            'A single dead row older than 1h triggers RED to flag accumulating dead-letters that were ignored.',
+            'Run `coodra queue list --dead`, then `coodra queue inspect <job-id>`. Fix the cause, then replay reviewed jobs one at a time ' +
+            'with `coodra queue replay <job-id> --dry-run` and `coodra queue replay <job-id>`. Keep jobs that cannot be replayed for diagnosis.',
         };
       }
 
@@ -68,8 +66,7 @@ export const pendingJobsDeadLetterCheck: Check = {
         status: 'yellow',
         detail: `${dead} dead row(s) (oldest ${formatAge(oldestAgeSec)})`,
         remediation:
-          'Inspect with: `sqlite3 <coodra-home>/data.db "SELECT id, queue, attempts, last_error FROM pending_jobs WHERE status=\'dead\'"`. ' +
-          'Each row carries `last_error` from its final attempt. ' +
+          'Run `coodra queue list --dead` and `coodra queue inspect <job-id>`. ' +
           'The dead-letter check escalates to RED when count > 10 OR any row is older than 1h.',
       };
     } catch (err) {

@@ -34,6 +34,11 @@ export interface OutboxJob {
    * worker uses this with `computeBackoff` to schedule retries.
    */
   readonly attempts: number;
+  /**
+   * When the job was enqueued. Set only for recovered (replayed) jobs, so the
+   * destination rows keep the original time instead of the recovery time.
+   */
+  readonly sourceTime?: Date;
 }
 
 /**

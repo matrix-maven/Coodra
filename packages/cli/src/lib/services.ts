@@ -158,6 +158,8 @@ export async function resolveServices(options: BuildServiceUnitOptions): Promise
       name: descriptor.name,
       entrySource,
     });
+    // The service rotates the file the manager redirects it into (size, count, age).
+    unitEnv.COODRA_LOG_FILE = join(logsDir, `${descriptor.name}.log`);
     // pino → stderr per COODRA_LOG_DESTINATION; both streams routed into
     // <coodra-home>/logs/<name>.log so doctor check 8 can read them and
     // field debugging is possible (vs the pre-fix /dev/null sink).
@@ -213,6 +215,7 @@ function buildServiceEnv(args: {
   const FORWARD_LITERAL = new Set(['LOCAL_HOOK_SECRET', 'DATABASE_URL']);
   const RESERVED = new Set([
     'COODRA_LOG_DESTINATION',
+    'COODRA_LOG_FILE',
     'COODRA_HOME',
     'COODRA_MIGRATIONS_DIR',
     'MCP_SERVER_PORT',

@@ -83,7 +83,14 @@ export async function fetchSyncSnapshot(): Promise<SyncSnapshot> {
 }
 
 /**
- * Marks a dead job as `pending` again (resets attempts to 0). The
+ * The only queue the dashboard may retry. Audit jobs can name a project or Run
+ * that has since changed, so they are recovered one at a time with
+ * `coodra queue replay`, which checks that before writing anything.
+ */
+export const DASHBOARD_RETRY_QUEUE = 'sync_to_cloud';
+
+/**
+ * Marks a dead cloud-sync job as `pending` again (resets attempts to 0). The
  * sync-daemon will pick it up on the next poll. Returns the number of
  * rows actually flipped (0 if the job no longer exists or wasn't
  * dead).
@@ -95,17 +102,18 @@ export async function retryDeadJob(jobId: string): Promise<number> {
   const result = (await db.db
     .update(t)
     .set({ status: 'pending', attempts: 0, failedAt: null, lastError: null, runAfter: new Date() })
-    .where(and(eq(t.id, jobId), eq(t.status, 'dead')))) as { changes?: number };
+    // Audit queues are excluded by name, not by what the caller sends.
+    .where(and(eq(t.id, jobId), eq(t.queue, DASHBOARD_RETRY_QUEUE), eq(t.status, 'dead')))) as { changes?: number };
   return result.changes ?? 0;
 }
 
 /**
- * Bulk-retry every dead job in a queue. Returns the count of flipped
+ * Bulk-retry every dead cloud-sync job. Returns the count of flipped
  * rows. Caller should refresh the page after.
  */
 export async function retryAllDeadJobs(queue: string): Promise<number> {
   const db = createWebDb();
-  if (db.kind !== 'sqlite') return 0;
+  if (db.kind !== 'sqlite' || queue !== DASHBOARD_RETRY_QUEUE) return 0;
   const t = sqliteSchema.pendingJobs;
   const result = (await db.db
     .update(t)

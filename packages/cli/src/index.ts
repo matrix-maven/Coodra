@@ -14,6 +14,7 @@ import './lib/migrations-dir-shim.js';
 // start / status all see the same env. Closes Finding A from the
 // 2026-04-28 functest. See `lib/env-bootstrap-shim.ts`.
 import './lib/env-bootstrap-shim.js';
+import { LOG_RELAY_COMMAND, runLogRelay } from './lib/log-relay.js';
 import { buildProgram } from './program.js';
 
 // `coodra` with no arguments at all, on an interactive terminal,
@@ -24,7 +25,10 @@ import { buildProgram } from './program.js';
 // keeps the CLI surface unchanged: `coodra help <cmd>` and strict
 // argument arity still behave exactly as before.
 const cliArgs = process.argv.slice(2);
-if (cliArgs.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true) {
+if (cliArgs[0] === LOG_RELAY_COMMAND && cliArgs[1] !== undefined && cliArgs[2] !== undefined) {
+  // Internal: owns the log of a program started by `coodra start --tunnel`.
+  process.exit(await runLogRelay(cliArgs[1], cliArgs[2], cliArgs.slice(3)));
+} else if (cliArgs.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true) {
   const { launchTui } = await import('./tui/index.js');
   await launchTui();
 } else {

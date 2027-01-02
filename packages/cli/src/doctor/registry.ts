@@ -35,6 +35,7 @@ import { webHealthzCheck } from './checks/37-web-healthz.js';
 import { tunnelReachabilityCheck } from './checks/38-tunnel-reachability.js';
 import { codexHookRegistrationCheck } from './checks/39-codex-hook-registration.js';
 import { nativeTelemetryCheck } from './checks/40-native-telemetry.js';
+import { mcpProcessBuildCheck } from './checks/41-mcp-process-build.js';
 import type { Check } from './types.js';
 
 /**
@@ -74,7 +75,7 @@ import type { Check } from './types.js';
 // now an equally first-class native-plugin agent, and 28's own precedent
 // already accepts an always-yellow result for users on a different agent
 // as the cost of catching this bug class on the happy path.
-const ESSENTIAL_IDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 10, 12, 14, 20, 28, 29, 39]);
+const ESSENTIAL_IDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 10, 12, 14, 20, 28, 29, 39, 41]);
 
 function tagEssential(checks: readonly Check[]): readonly Check[] {
   return checks.map((c) => ({ ...c, essential: ESSENTIAL_IDS.has(c.id) }));
@@ -126,6 +127,8 @@ export const ALL_CHECKS: readonly Check[] = tagEssential([
   tunnelReachabilityCheck,
   // COOD-124 — native telemetry choice versus harness exporter settings.
   nativeTelemetryCheck,
+  // COOD-125 — MCP processes left on an older build after an upgrade.
+  mcpProcessBuildCheck,
 ]);
 
 /**

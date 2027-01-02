@@ -1,6 +1,7 @@
 export {
   type InsertAuditEventArgs,
   insertAuditEvent,
+  insertAuditEventSync,
 } from './audit-events.js';
 export {
   type AuthoringWindowUsage,

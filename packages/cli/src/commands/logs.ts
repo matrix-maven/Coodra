@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { LogCursor } from '@coodra/shared/log-follow';
 import { EXIT_OK, EXIT_USER_ACTION_REQUIRED, EXIT_USER_RECOVERABLE } from '../exit-codes.js';
 import { resolveCoodraHome, resolveCoodraLogsDir } from '../lib/coodra-home.js';
 import { DurationParseError, parseDuration } from '../lib/duration.js';
@@ -154,34 +155,18 @@ function parseSince(raw: string): Date | Error {
 }
 
 async function followFile(path: string, io: LogsIO): Promise<void> {
-  const initialStat = await stat(path);
-  let position = initialStat.size;
+  const cursor = new LogCursor(path, (await stat(path)).size);
   let watcher: FSWatcher | null = null;
   let closed = false;
 
   return new Promise<void>((resolve) => {
     const onChange = (): void => {
       if (closed) return;
-      void readNew();
-    };
-    const readNew = async (): Promise<void> => {
       try {
-        const s = await stat(path);
-        if (s.size < position) {
-          // Truncated/rotated. Reset to start.
-          position = 0;
-        }
-        if (s.size === position) return;
-        const fd = await import('node:fs/promises').then((m) => m.open(path, 'r'));
-        try {
-          const len = s.size - position;
-          const buf = Buffer.alloc(len);
-          await fd.read(buf, 0, len, position);
-          position = s.size;
-          io.writeStdout(buf.toString('utf8'));
-        } finally {
-          await fd.close();
-        }
+        const data = cursor.pending();
+        if (data.length === 0) return;
+        io.writeStdout(data.toString('utf8'));
+        cursor.consume(data);
       } catch (err) {
         io.writeStderr(
           `${pc.yellow('warn')}: follow read failed: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -192,9 +177,14 @@ async function followFile(path: string, io: LogsIO): Promise<void> {
     const watcherFactory = io.watch ?? ((p, listener) => watch(p, { encoding: 'utf8' }, listener));
     watcher = watcherFactory(path, onChange);
 
+    // A read skipped mid-rotation may get no further watch event.
+    const poll = setInterval(onChange, 500);
+    poll.unref();
+
     const close = (signal: NodeJS.Signals): void => {
       if (closed) return;
       closed = true;
+      clearInterval(poll);
       io.writeStderr(`\n${pc.cyan('—')} ${signal} received; closing log follower.\n`);
       try {
         watcher?.close();

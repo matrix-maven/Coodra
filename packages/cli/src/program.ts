@@ -92,6 +92,7 @@ import {
   runProjectResetCommand,
   runProjectShowCommand,
 } from './commands/project.js';
+import { type QueueIO, type QueueOptions, runQueueCommand } from './commands/queue.js';
 import { type ResumeIO, type ResumeOptions, runResumeCommand } from './commands/resume.js';
 import {
   type RunCancelOptions,
@@ -173,6 +174,7 @@ interface BuildProgramOptions {
   readonly stopIO?: StopIO;
   readonly runStop?: (options: StopOptions, io?: StopIO) => Promise<unknown>;
   readonly statusIO?: StatusIO;
+  readonly queueIO?: QueueIO;
   readonly telemetryIO?: TelemetryIO;
   readonly runStatus?: (options: StatusOptions, io?: StatusIO) => Promise<unknown>;
   readonly metricsIO?: MetricsIO;
@@ -403,6 +405,41 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
     .option('--json', 'Emit structured JSON instead of human-readable text.')
     .action(async (opts: StatusOptions) => {
       await statusRunner(opts, options.statusIO);
+    });
+
+  const queue = program
+    .command('queue')
+    .description('Inspect the local job queue and recover one dead-lettered job at a time.');
+  queue
+    .command('status')
+    .description('Pending, processing and dead counts per queue.')
+    .option('--json', 'Emit structured JSON.')
+    .action(async (opts: QueueOptions) => {
+      await runQueueCommand('status', undefined, opts, options.queueIO);
+    });
+  queue
+    .command('list')
+    .description('List jobs without their payloads (50 by default, 500 at most).')
+    .option('--dead', 'Only dead-lettered jobs.')
+    .option('--limit <n>', 'Maximum rows.')
+    .option('--json', 'Emit structured JSON.')
+    .action(async (opts: QueueOptions) => {
+      await runQueueCommand('list', undefined, opts, options.queueIO);
+    });
+  queue
+    .command('inspect <jobId>')
+    .description('Show one job, whether it can be replayed, and what to do next.')
+    .option('--json', 'Emit structured JSON.')
+    .action(async (jobId: string, opts: QueueOptions) => {
+      await runQueueCommand('inspect', jobId, opts, options.queueIO);
+    });
+  queue
+    .command('replay <jobId>')
+    .description('Apply one reviewed dead job. Use --dry-run first; nothing is ever replayed in bulk.')
+    .option('--dry-run', 'Validate the job without writing anything.')
+    .option('--json', 'Emit structured JSON.')
+    .action(async (jobId: string, opts: QueueOptions) => {
+      await runQueueCommand('replay', jobId, opts, options.queueIO);
     });
 
   const metricsRunner = options.runMetrics ?? runMetricsCommand;
