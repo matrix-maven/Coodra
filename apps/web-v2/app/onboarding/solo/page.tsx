@@ -57,7 +57,7 @@ export default async function SoloOnboardingPage() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 32, alignItems: 'start' }}>
+        <div className="split-grid">
           <div className="card" style={{ padding: 36 }}>
             <h2 className="card__title" style={{ marginBottom: 16 }}>
               {hasProject ? (

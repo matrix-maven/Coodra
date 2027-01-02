@@ -231,7 +231,6 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 const runGrid: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '1fr 380px',
   gap: 32,
   alignItems: 'start',
   marginTop: 32,

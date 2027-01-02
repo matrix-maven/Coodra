@@ -331,6 +331,7 @@ export function Sidebar({
             </svg>
           </summary>
           <div
+            className="side__project-list"
             style={{
               position: 'absolute',
               top: '100%',
